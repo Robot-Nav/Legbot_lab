@@ -2,13 +2,14 @@
 """Batched body-frame commands, contact rewards and partial resets."""
 import torch
 
-from .course import APPROACH, HIGH, FRONT_SUPPORT_HOLD_S, ClimbPhase, WheelTransfer, wall_contact
-from .robot import (DECIMATION, DT, EFFORT, FRONT_AXLE, HOME, LEG_SCALE, LOWER,
+from . import APPROACH
+from .course import HIGH, FRONT_SUPPORT_HOLD_S, ClimbPhase, WheelTransfer, wall_contact
+from .model import HISTORY
+from .robot import (DECIMATION, DT, EFFORT, FRONT_AXLE, HALF_TRACK, HOME, LEG_SCALE, LOWER,
                     MAX_SPEED, RADIUS, TREAD, UPPER, WHEEL_SCALE)
 
 CONTROL_DT = DECIMATION * DT
 CONTACTS = 7
-HISTORY = 6
 
 
 def ticks(seconds):
@@ -31,11 +32,25 @@ def progress(edge, bottom, depth, loaded, usable):
     return torch.stack((front, rear * support[:, 0]), dim=1) * usable[:, None]
 
 
+def mirror(device):
+    # Angular velocity is an axial vector. Gravity and velocity are polar vectors.
+    perm = torch.tensor([3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8, 13, 12, 15, 14], device=device)
+    signs = torch.tensor([-1., 1., 1.] * 4 + [1.] * 4, device=device)
+    fi = torch.cat((torch.arange(9, device=device), perm+9, perm+25, perm+41))
+    fs = torch.cat((signs.new_tensor([-1., 1., -1., 1., -1., 1., 1., -1., -1.]), signs.repeat(3)))
+    return fi, fs, perm, signs
+
+
 class Task:
     """Fixed task slots keep teacher and student sampling balanced across resets."""
     def __init__(self, physics, num_envs, device, max_height, course=None):
         self.physics = physics
         self.device = device
+        self.collision_size = CONTACTS
+        self.reflection = mirror(device)
+        self.leg_scale, self.wheel_scale = LEG_SCALE, WHEEL_SCALE
+        self.wheel_gain = torch.full((4,), 1. / (RADIUS * WHEEL_SCALE), device=device)
+        self.axle_y = torch.tensor([HALF_TRACK, -HALF_TRACK] * 2, device=device)
         self.ids = torch.arange(num_envs, device=device)
         self.teacher = self.ids.remainder(2).bool()
         slot = (self.ids // 2) % 8

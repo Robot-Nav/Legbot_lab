@@ -2,9 +2,9 @@
 """Training-only phase labels, graded curriculum and ordered wheel transfer."""
 import torch
 
+from . import APPROACH, FRONT, REAR, DECK, DOWN
 from .robot import DECIMATION, DT, RADIUS
 
-APPROACH, FRONT, REAR, DECK, DOWN = range(5)
 HIGH = 1.5 * RADIUS
 FRONT_SUPPORT_HOLD_S = .12
 GUIDE_S, GUIDE_M, ONSET_S = .20, RADIUS, .10
@@ -172,11 +172,6 @@ class AscentCurriculum:
         up = advance & (level < top)
         down = retreat & (level > floor)
         return level + up.long() - down.long()
-
-
-def guide_weight(iteration, expert_steps):
-    """Remove the transient lift reference by the end of expert practice."""
-    return max(0., 1. - (iteration - 1) / max(1, expert_steps))
 
 
 def first_contact(face, force_x, leg_force, threshold):

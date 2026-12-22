@@ -1,19 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
-"""CATS V7. Concurrent teacher and student with a proprioceptive router."""
-
+"""Dense proprioceptive student, privileged teacher and shared action decoder."""
 import math
+from typing import NamedTuple
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .robot import HALF_TRACK, LEG_SCALE, RADIUS, WHEEL_SCALE
 
-
-HISTORY = 6
-OBS = 57
-ACTIONS = 16
-LATENT = 24
+HISTORY, OBS, ACTIONS = 6, 57, 16
+FEATURES = OBS - 4
+LATENT = 32
 
 
 def _mlp(inputs, outputs, hidden):
@@ -24,113 +21,107 @@ def _mlp(inputs, outputs, hidden):
     return nn.Sequential(*layers, nn.Linear(inputs, outputs))
 
 
-class DriveExpert(nn.Module):
-    """Learn 24 tied coefficients, starting from differential wheel speeds."""
+def proprioception(h):
+    # Omit wrapped wheel angles from every student path, including the decoder.
+    return torch.cat((h[..., :21], h[..., 25:]), dim=-1)
 
-    def __init__(self):
-        super().__init__()
-        gains = torch.zeros(24)
-        gains[0] = 1. / RADIUS
-        gains[1] = HALF_TRACK / RADIUS
-        self.p = nn.Parameter(gains)
-        # FL, FR, RL, RR. Left and right hips have opposite offsets.
-        pair = torch.cat((torch.eye(3), torch.diag(torch.tensor([-1., 1., 1.]))), dim=1)
-        self.register_buffer("leg", torch.block_diag(pair, pair))
-        self.register_buffer("axles", torch.tensor([1., 1., -1., -1.]))
-        self.register_buffer("turn", torch.tensor([-1., 1., -1., 1.]))
-        self.register_buffer("scales", torch.tensor(LEG_SCALE, dtype=torch.float32))
 
-    def forward(self, history):
-        p, h = self.p, history[:, -1]
-        x, w = h[:, 6:7], h[:, 8:9]
-        gyro = 4. * history[:, -3:, 2:3].mean(1)
-        strength = torch.tanh(w.abs() * 10.)
-        yaw = (
-            p[1] * w
-            + p[2] * torch.tanh(4. * w)
-            + p[3] * torch.tanh(14. * w)
-            + p[4] * (w - gyro)
-            + p[17] * w * self.axles
-            + p[19] * x.abs() * w
-        )
-        v = (
-            p[0] * x
-            + p[13] * x * strength
-            + p[14] * w.abs()
-            + p[15] * strength
-            + p[16] * 4. * h[:, 1:2]
-            + p[18] * x * self.axles
-        )
-        leg = (
-            p[5:11] @ self.leg
-            + p[20] * w.abs() * (self.leg[1] - self.leg[4])
-            + p[21] * x * self.leg[1]
-            + p[22] * x * self.leg[4]
-            + p[23] * h[:, 3:4] * (self.leg[2] - self.leg[5])
-            - p[11] * h[:, 9:21]
-            - p[12] * h[:, 25:37]
-        )
-        wheels = (v + yaw * self.turn) / WHEEL_SCALE
-        return torch.cat((leg / self.scales, wheels), dim=1).clamp(-5., 5.)
+class Encoding(NamedTuple):
+    latent: torch.Tensor
+    weights: torch.Tensor
+    gate: torch.Tensor
+    feedback: torch.Tensor
+    physical: torch.Tensor
 
 
 class TemporalRouter(nn.Module):
-    """Combine the history gate, GRU response and shared left/right onset evidence."""
+    """Two motion groups with two dense features per group."""
 
-    def __init__(self):
+    def __init__(self, leg_scale, wheel_scale, wheel_sign, mirror_sign):
         super().__init__()
-        self.net = _mlp(HISTORY * 37, 1, (96, 48))
-        self.register_buffer("center", torch.zeros(37))
-        self.register_buffer("scale", torch.ones(37))
-        self.register_buffer("target_scale", torch.tensor((*LEG_SCALE, *([.05 * WHEEL_SCALE] * 4))))
+        self.register_buffer("target_scale", torch.tensor((*leg_scale, *([.05 * wheel_scale] * 4))))
+        self.register_buffer("wheel_sign", wheel_sign.reshape(4).float())
+        self.register_buffer("right_leg", mirror_sign[3:6].float())
         self.temporal = nn.GRU(53, 32, batch_first=True)
-        self.response = nn.Linear(32, 1)
-        self.feedback = _mlp(HISTORY * 12, 1, (32,))
-        self.register_buffer("side_sign", torch.tensor([1., 1., 1., -1., 1., 1., -1., 1., 1.]))
-        for head in (self.net[-1], self.response, self.feedback[-1]):
-            nn.init.zeros_(head.weight)
-            nn.init.zeros_(head.bias)
+        self.route = nn.Linear(32, 5)
+        self.feedback = _mlp(12, 1, (32, 16))
+        # Start close to equal use while keeping nonzero gradients to the temporal features.
+        nn.init.orthogonal_(self.route.weight, gain=.1)
+        nn.init.zeros_(self.route.bias)
+        nn.init.zeros_(self.feedback[-1].bias)
 
-    @staticmethod
-    def features(h):
-        # Exclude absolute wheel phase from the gate.
-        return torch.cat((h[..., :21], h[..., 25:41]), dim=-1)
-
-    @torch.no_grad()
-    def calibrate(self, h):
-        x = self.features(h)
-        self.center.copy_(x.mean((0, 1)))
-        self.scale.copy_(x.std((0, 1)).clamp_min(.06))
-
-    def feedback_logits(self, h):
-        speed = h[..., 37:39]
-        diff = speed - h[..., 39:41]
-        slip = h[..., 53:55] * self.target_scale[12:14] - speed
-        qerr = h[..., 41:47] * self.target_scale[:6] - h[..., 9:15]
-        sides = torch.cat((torch.stack((speed, slip, diff), dim=-1),
-                           qerr.unflatten(-1, (2, 3)), h[..., 25:31].unflatten(-1, (2, 3))), dim=-1)
-        # Mirror the right hip error and velocity. Forward wheel speeds share a sign.
-        x = torch.stack((sides[:, :, 0], sides[:, :, 1] * self.side_sign), dim=1)
+    def bilateral(self, h, error):
+        wheels = h[..., 37:41] * self.wheel_sign
+        speed = wheels[..., :2]
+        slip = error[..., 12:14] * self.wheel_sign[:2]
+        pairs = torch.stack((speed, slip, speed - wheels[..., 2:]), dim=-1)
+        q = error[..., :6].unflatten(-1, (2, 3))
+        dq = h[..., 25:31].unflatten(-1, (2, 3))
+        leg = torch.cat((q, dq), -1)
+        leg = torch.stack((leg[:, :, 0], leg[:, :, 1] * self.right_leg.repeat(2)), dim=2)
         body = torch.stack((h[..., 6], h[..., 1], h[..., 3]), dim=-1)
-        features = torch.cat((x, body[:, None].expand(-1, 2, -1, -1)), dim=-1)
-        return self.feedback(features.flatten(2)).amax(dim=1)
+        x = torch.cat((pairs, leg, body.unsqueeze(2).expand(-1, -1, 2, -1)), -1)
+        # Smooth maximum retains evidence from either side.
+        side = self.feedback(x).squeeze(-1)
+        return torch.logsumexp(side, dim=2) - math.log(2.)
 
     def forward(self, h):
-        normalized = ((self.features(h) - self.center) / self.scale).clamp(-6., 6.)
         measured = torch.cat((h[..., 9:21], h[..., 37:41]), dim=-1)
         error = h[..., 41:57] * self.target_scale - measured
-        _, hidden = self.temporal(torch.cat((normalized, error), dim=-1))
-        logits = self.net(normalized.flatten(1)) + self.response(hidden[-1])
-        return logits + (F.softplus(self.feedback_logits(h)) - math.log(2.))
+        features = torch.cat((h[..., :21], h[..., 25:41], error), dim=-1)
+        states, _ = self.temporal(features)
+        # Finite causal smoothing, recomputed from the same window in PPO and inference.
+        scores = self.route(states[:, -2:])
+        scores = .25 * scores[:, 0] + .75 * scores[:, 1]
+        onset = self.bilateral(h[:, -2:], error[:, -2:])
+        feedback = .25 * onset[:, :1] + .75 * onset[:, 1:]
+        gate = scores[:, :1] + F.softplus(feedback) - math.log(2.)
+        return scores[:, 1:].reshape(-1, 2, 2), gate, feedback
+
+    @staticmethod
+    def weights(scores, gate):
+        # logsigmoid avoids subtracting two nearly equal numbers in the tails.
+        groups = torch.cat((F.logsigmoid(-gate), F.logsigmoid(gate)), dim=1)
+        return (groups.unsqueeze(-1) + F.log_softmax(scores, dim=-1)).exp().flatten(1)
 
 
-class ClimbTeacher(nn.Module):
-    def __init__(self, privileged_size):
+class StudentMoEEncoder(nn.Module):
+    """All four experts contribute features in the same latent space."""
+
+    def __init__(self, physical_size, leg_scale, wheel_scale, wheel_sign, mirror_sign):
         super().__init__()
-        self.encoder = _mlp(privileged_size, LATENT, (128, 64))
+        self.history = nn.GRU(FEATURES, 96, batch_first=True)
+        self.physical = nn.Linear(96, physical_size)
+        self.experts = nn.ModuleList(_mlp(96, LATENT, (64,)) for _ in range(4))
+        self.router = TemporalRouter(leg_scale, wheel_scale, wheel_sign, mirror_sign)
 
-    def forward(self, privileged):
-        return F.normalize(self.encoder(privileged), dim=-1)
+    def forward(self, history):
+        _, state = self.history(proprioception(history))
+        features = state[-1]
+        scores, gate, feedback = self.router(history)
+        weights = self.router.weights(scores, gate)
+        experts = torch.stack([expert(features) for expert in self.experts], dim=1)
+        mixed = (weights.unsqueeze(-1) * experts).sum(dim=1)
+        # Bound the gain near cancellation of opposing expert features.
+        latent = mixed * torch.rsqrt(mixed.square().sum(-1, keepdim=True) + 1.e-4)
+        return Encoding(latent, weights, gate, feedback, self.physical(features))
+
+
+class ActionDecoder(nn.Module):
+    """A single learned residual around the differential-drive wheel reference."""
+
+    def __init__(self, wheel_gain, axle_y):
+        super().__init__()
+        self.register_buffer("wheel_gain", wheel_gain.reshape(4).float())
+        self.register_buffer("axle_y", axle_y.reshape(4).float())
+        self.net = _mlp(FEATURES + LATENT, ACTIONS, (256, 128, 64))
+        nn.init.orthogonal_(self.net[-1].weight, gain=.1)
+        nn.init.zeros_(self.net[-1].bias)
+
+    def forward(self, frame, latent):
+        residual = self.net(torch.cat((proprioception(frame), latent), dim=-1))
+        wheels = (frame[:, 6:7] - frame[:, 8:9] * self.axle_y) * self.wheel_gain
+        return torch.cat((residual[:, :12], residual[:, 12:] + wheels), -1).clamp(-5., 5.)
 
 
 @torch.no_grad()
@@ -146,21 +137,17 @@ def balanced_codes(logits):
 
 
 class CATS(nn.Module):
-    """The student acts on six proprioceptive frames. Only training uses privileged states."""
+    """Only forward(history) is needed to run the student."""
 
-    def __init__(self, privileged_size, collision_size):
+    def __init__(self, privileged_size, collision_size, leg_scale, wheel_scale, wheel_gain, axle_y, mirror_sign):
         super().__init__()
         self.collision_size = collision_size
-        self.physical_size = 3 + collision_size + 4
-        self.encoder = nn.Sequential(nn.Linear(OBS, 96), nn.ELU())
-        self.gru = nn.GRU(96, 96, batch_first=True)
-        self.estimator = nn.Linear(96, self.physical_size + LATENT)
-        self.reference = _mlp(OBS, LATENT, (96, 64))
+        self.student = StudentMoEEncoder(7 + collision_size, leg_scale, wheel_scale,
+                                        wheel_gain.sign(), mirror_sign)
+        self.teacher = _mlp(privileged_size, LATENT, (128, 64))
+        self.decoder = ActionDecoder(wheel_gain, axle_y)
+        self.reference = _mlp(FEATURES, LATENT, (96, 64))
         self.prototypes = nn.Parameter(torch.randn(32, LATENT))
-        self.actor = _mlp(OBS + self.estimator.out_features, ACTIONS, (256, 128, 64))
-        self.teacher = ClimbTeacher(privileged_size)
-        self.drive = DriveExpert()
-        self.router = TemporalRouter()
         self.reward_critic = _mlp(OBS + privileged_size, 1, (256, 128, 64))
         self.cost_critic = _mlp(OBS + privileged_size, 2, (256, 128, 64))
         self.register_buffer("initial_std", torch.full((ACTIONS,), .2))
@@ -169,61 +156,36 @@ class CATS(nn.Module):
     def action_std(self):
         return 2. * self.initial_std * torch.sigmoid(self.log_std - self.initial_std.log())
 
-    def estimate(self, history):
-        _, hidden = self.gru(self.encoder(history))
-        return self.estimator(hidden[-1])
-
-    def _student_features(self, estimate):
-        velocity, contacts, clearance, latent = estimate.split((3, self.collision_size, 4, LATENT), dim=-1)
-        return torch.cat((velocity, contacts.sigmoid(), clearance, F.normalize(latent, dim=-1)), dim=-1)
-
-    def terrain(self, history):
-        features = self._student_features(self.estimate(history).detach())
-        return self.actor(torch.cat((history[:, -1], features), dim=-1)).clamp(-5., 5.)
-
-    def mix_experts(self, history, terrain, owner=None):
-        drive = self.drive(history)
-        if owner is not None:
-            # During optimization, route gradients while retaining the sampled policy.
-            drive = torch.where(owner[:, None], drive, drive.detach())
-            terrain = torch.where(owner[:, None], terrain.detach(), terrain)
-        return drive + self.router(history).sigmoid() * (terrain - drive)
-
     def forward(self, history):
         """Student inference. [batch, 6, 57] -> [batch, 16]."""
-        return self.mix_experts(history, self.terrain(history))
+        return self.decoder(history[:, -1], self.student(history).latent)
 
-    def policy(self, history, privileged, teacher_mask, owner=None):
-        estimate = self.estimate(history)
-        teacher_latent = self.teacher(privileged)
-        teacher = torch.cat((privileged[:, :self.physical_size], teacher_latent), dim=-1)
-        student = self._student_features(estimate.detach())
-        features = torch.where(teacher_mask[:, None], teacher, student)
-        terrain = self.actor(torch.cat((history[:, -1], features), dim=-1)).clamp(-5., 5.)
-        return self.mix_experts(history, terrain, owner), estimate, teacher_latent
+    def policy(self, history, privileged, teacher_mask):
+        encoded = self.student(history)
+        teacher = F.normalize(self.teacher(privileged), dim=-1)
+        latent = torch.where(teacher_mask[:, None], teacher, encoded.latent)
+        return self.decoder(history[:, -1], latent), encoded, teacher
 
     def values(self, frame, privileged):
         state = torch.cat((frame, privileged), dim=-1)
         return torch.cat((self.reward_critic(state), self.cost_critic(state)), dim=-1)
 
-    def predict_loss(self, estimate, labels, next_frame, valid, teacher_latent, contact_in_history):
+    def predict_loss(self, encoded, labels, following, done, contact):
         n = self.collision_size
-        velocity, collisions, wheel, latent = estimate.split((3, n, 4, LATENT), dim=-1)
+        velocity, collisions, wheel = encoded.physical.split((3, n, 4), dim=-1)
         prediction = (
             F.mse_loss(velocity, labels[:, :3])
             + F.binary_cross_entropy_with_logits(collisions, labels[:, 3:3 + n])
             + F.mse_loss(wheel, labels[:, 3 + n:7 + n])
         )
-        alignment = 1. - F.cosine_similarity(latent, teacher_latent.detach())
-        prediction = prediction + (alignment * contact_in_history).mean()
-        # Without tactile evidence, predict the next frame within the same episode.
-        valid = valid & ~contact_in_history
-        predicted = latent[valid]
-        if not len(predicted):
+        # Only within-episode pairs without recent contact teach next-frame prediction.
+        valid = ~(done | contact)
+        predicted = encoded.latent[valid]
+        if len(predicted) < 2:
             return prediction
-        target = self.reference(next_frame[valid])
+        target = self.reference(proprioception(following[valid]))
         prototypes = F.normalize(self.prototypes, dim=-1)
-        current = F.normalize(predicted, dim=-1) @ prototypes.T
+        current = predicted @ prototypes.T
         future = F.normalize(target, dim=-1) @ prototypes.T
         contrast = -.5 * (
             (balanced_codes(future) * F.log_softmax(current / .10, dim=-1)).sum(dim=-1).mean()

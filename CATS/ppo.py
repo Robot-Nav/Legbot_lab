@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """Concurrent teacher/student rollouts, staged expert optimization and constrained PPO."""
 from copy import deepcopy
-from types import SimpleNamespace
 
 import torch
 from torch import nn
 from torch.distributions import Normal
 from torch.nn import functional as F
 
-from .course import APPROACH, FRONT, REAR, DECK, DOWN, guide_weight
-from .model import CATS
-from .robot import RADIUS, WHEEL_SCALE
-from .task import CONTACTS
+from . import APPROACH, FRONT, REAR, DECK, DOWN
+from .model import CATS, HISTORY, OBS
 
 STAGES = ("experts", "gate", "joint")
+
+
+def guide_weight(iteration, expert_steps):
+    """Remove the transient lift reference by the end of expert practice."""
+    return max(0., 1. - (iteration - 1) / expert_steps) if expert_steps else 0.
 
 
 def stage(iteration, lengths):
@@ -48,53 +50,49 @@ def flat_gate_loss(logits, student_flat):
     return masked_avg(F.softplus(z) * z.detach().sigmoid(), student_flat)
 
 
-def v7_mirror_losses(model, history, reflection, stage, valid, phase):
-    """Balance online left/right consistency by physical phase, with no new policy inputs."""
+def mirror_loss(model, history, encoded, mean, reflection, valid):
+    """Compare the complete decoded actions, allowing experts to exchange roles."""
     fi, fs, ai, signs = reflection
-    pair = torch.cat((history, history.index_select(-1, fi) * fs))
-    masks = valid[:, None] & (stage[:, None] == torch.arange(4, device=stage.device))
-
-    def balanced(values, selected):
-        counts = selected.sum(0)
-        means = (values[:, None] * selected).sum(0) / counts.clamp_min(1)
-        return means.sum() / (counts > 0).sum().clamp_min(1)
-
-    transfer = gate = history.new_zeros(())
-    if phase != 1:
-        # Compare terrain actions before blending. Otherwise the gate could
-        # erase asymmetry simply by downweighting the climbing expert.
-        left, right = model.terrain(pair).chunk(2)
-        error = (right - left.index_select(-1, ai) * signs) / model.initial_std
-        distance = F.smooth_l1_loss(error, torch.zeros_like(error), reduction="none").mean(-1)
-        transfer = balanced(distance, masks[:, 1:3])
-    if phase != 0:
-        # Match both gates to the opposite detached Bernoulli prediction.
-        # The logit gradient stays informative for opposite saturated decisions.
-        left, right = model.router(pair).flatten().chunk(2)
-        gap = (left.sigmoid() - right.sigmoid()).detach()
-        gate = balanced(.5 * (left - right) * gap, masks)
-    return transfer, gate
+    mirrored = history.index_select(-1, fi) * fs
+    other = model.student(mirrored)
+    actions = model.decoder(mirrored[:, -1], other.latent)
+    delta = (actions - mean.index_select(-1, ai) * signs) / model.initial_std
+    distance = F.smooth_l1_loss(delta, torch.zeros_like(delta), reduction="none").mean(1)
+    difference = encoded.gate.sigmoid() - other.gate.sigmoid()
+    symmetry = .5 * (encoded.gate - other.gate) * difference.detach()
+    return masked_avg(distance + .5 * symmetry.flatten(), valid)
 
 
-def v7_reward_advantage(gain, yaw, motion, sequence):
-    """Normalize each task once, retaining its sample share in the PPO surrogate."""
-    # A global baseline followed by overrides for flat driving and stairs
-    # leaves the ascent and single-step baselines dependent on the flat reward.
-    # Use task slots, not contact labels: a successful transfer must still be
-    # compared with failed attempts on the same task.
+def load_balance(weights, students):
+    """Balance siblings in the batch without prescribing the fraction of climbs."""
+    usage = (weights * students[:, None]).sum(0) / students.sum().clamp_min(1)
+    grouped = usage.reshape(2, 2)
+    return (grouped - grouped.mean(1, keepdim=True)).square().sum()
+
+
+def temporal_loss(model, history, following, mean, done, students):
+    # Pair each row with its own successor, even after the rollout was shuffled.
+    same_command = (history[:, -1, 6:9] == following[:, 6:9]).all(1)
+    valid = students & ~done & same_command
+    subsequent = torch.cat((history[valid, 1:], following[valid, None]), dim=1)
+    if not len(subsequent):
+        return mean.new_zeros(())
+    delta = (model(subsequent) - mean[valid]) / model.initial_std
+    return F.smooth_l1_loss(delta, torch.zeros_like(delta), beta=.25)
+
+
+def reward_advantage(gain, yaw, task):
+    """Compare successful and failed attempts on the same task, retaining their sampling share."""
     magnitude = yaw.abs()
-    ascent = ~motion.active
-    groups = [
-        motion.flat & (magnitude == 0),
-        motion.flat & (magnitude > 0) & (magnitude < .35),
-        motion.flat & (magnitude >= .35),
-        motion.down & ~motion.stairs,
-        motion.stairs,
-    ]
-    if sequence is not None:
-        groups.append(sequence.slots)
-        ascent = ascent & ~sequence.slots
-    groups.append(ascent)
+    groups = (
+        task.flat & (magnitude == 0),
+        task.flat & (magnitude > 0) & (magnitude < .35),
+        task.flat & (magnitude >= .35),
+        task.down & ~task.stairs,
+        task.stairs,
+        task.compound,
+        task.phase.ascent & ~task.compound,
+    )
     normalized = torch.zeros_like(gain)
     for group in groups:
         mask = group.expand_as(yaw).flatten()
@@ -159,21 +157,12 @@ def p3o_penalty(ratio, clipped, advantage, budget_gap, samples=None):
     return (surrogate + budget_gap).clamp_min(0.0).sum() * (count > 0)
 
 
-def mirror(device):
-    # Angular velocity is an axial vector. Gravity and velocity are polar vectors.
-    perm = torch.tensor([3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8, 13, 12, 15, 14], device=device)
-    signs = torch.tensor([-1., 1., 1.] * 4 + [1.] * 4, device=device)
-    fi = torch.cat((torch.arange(9, device=device), perm+9, perm+25, perm+41))
-    fs = torch.cat((signs.new_tensor([-1., 1., -1., 1., -1., 1., 1., -1., -1.]), signs.repeat(3)))
-    return fi, fs, perm, signs
-
-
 def parameter_group(name):
     if name.startswith(("reward_critic.", "cost_critic.")):
         return "critics"
-    if name.startswith("router.feedback."):
+    if name.startswith("student.router.feedback."):
         return "feedback"
-    if name.startswith("router."):
+    if name.startswith("student.router."):
         return "router"
     if name.startswith("teacher."):
         return "teacher"
@@ -184,7 +173,7 @@ class Replay:
     """Online, phase-balanced replay. Only on-policy observations can label transfer onset."""
     def __init__(self, device, capacity=2048):
         self.capacity = capacity
-        self.data = {k: torch.empty(0, 6, 57, device=device) for k in (APPROACH, REAR, DECK)}
+        self.data = {k: torch.empty(0, HISTORY, OBS, device=device) for k in (APPROACH, REAR, DECK)}
 
     def add(self, batch):
         for k, previous in self.data.items():
@@ -199,7 +188,7 @@ class Replay:
         for k, frames in self.data.items():
             if len(frames):
                 h = frames[torch.randint(len(frames), (64,), device=frames.device)]
-                logits = router(h)
+                _, logits, _ = router(h)
                 losses.append(F.softplus(-logits if k == REAR else logits).mean())
         return sum(losses) / max(1, len(losses))
 
@@ -208,8 +197,9 @@ class Trainer:
     def __init__(self, task, args, saved=None):
         self.task, self.args = task, args
         dev = task.device
-        self.model = CATS(task.privileged.shape[1], CONTACTS).to(dev)
-        self.reflection = mirror(dev)
+        self.reflection = task.reflection
+        self.model = CATS(task.privileged.shape[1], task.collision_size, task.leg_scale,
+                          task.wheel_scale, task.wheel_gain, task.axle_y, self.reflection[3]).to(dev)
         self.replay = Replay(dev)
         groups = {}
         for name, p in self.model.named_parameters():
@@ -236,7 +226,7 @@ class Trainer:
                 self.reference.load_state_dict(saved["reference"])
 
     def checkpoint(self):
-        return dict(version=7, iteration=self.iteration, model=self.model.state_dict(),
+        return dict(version=8, iteration=self.iteration, model=self.model.state_dict(),
                     optimizer=self.opt.state_dict(), replay=self.replay.data, average=self.average,
                     curriculum=self.task.curriculum_state(),
                     reference=None if self.reference is None else self.reference.state_dict(),
@@ -245,18 +235,15 @@ class Trainer:
 
     def schedule(self):
         phase = stage(self.iteration, self.args.stages)
-        if self.iteration == self.args.stages[0] + 1:
-            # The frozen gate starts at 0.5, so calibration cannot change expert rollouts.
-            samples = torch.cat(list(self.replay.data.values()))
-            if len(samples):
-                self.model.router.calibrate(samples)
         if phase == 2 and self.reference is None:
             self.reference = deepcopy(self.model).eval().requires_grad_(False)
         self.task.transfer.guide = guide_weight(self.iteration, self.args.stages[0])
         for group in self.opt.param_groups:
             name = group["name"]
             gate = name in ("router", "feedback")
-            enabled = name == "critics" or phase == 2 or gate == (phase == 1)
+            # Dense experts and their router learn together. The middle phase
+            # holds the representation and decoder fixed for routing refinement.
+            enabled = phase != 1 or name == "critics" or gate
             rate = .2 if phase == 2 and name != "critics" else 1.
             group["lr"] = self.args.lr * rate * (2. if name == "feedback" else 1.)
             for p in group["params"]:
@@ -298,24 +285,21 @@ class Trainer:
         data["roles"] = roles
         batch = {k: v.flatten(0, 1) for k,v in data.items()}
         batch["cost"] = normalized
-        batch["adv"] = v7_reward_advantage(advantage[..., 0].flatten(), data["history"][:, :, -1, 8],
-                                            SimpleNamespace(active=task.flat | task.down, flat=task.flat,
-                                                            down=task.down, stairs=task.stairs),
-                                            SimpleNamespace(slots=task.compound))
+        batch["adv"] = reward_advantage(advantage[..., 0].flatten(), data["history"][:, :, -1, 8], task)
         return batch, gap
 
-    def retention(self, h, mean, b):
+    def retention(self, h, mean, gate, b):
         """Retain student motion at the start of joint tuning, leaving transfers free."""
         drive = b["owner"]
         with torch.no_grad():
-            target = self.reference(h)
-            gate = self.reference.router(h).sigmoid()
+            frozen = self.reference.student(h)
+            target = self.reference.decoder(h[:, -1], frozen.latent)
         forward = drive & (h[:, -1, 6] > .25) & (h[:, -1, 8].abs() < .20)
         # Leave thigh targets free to adjust wheel lead on straight approaches.
         target[forward, 1:12:3] = mean[forward, 1:12:3].detach()
         delta = (mean - target) / self.model.initial_std
         action = F.smooth_l1_loss(delta, torch.zeros_like(delta), reduction="none").mean(1)
-        error = (self.model.router(h).sigmoid() - gate).square().flatten()
+        error = (gate.sigmoid() - frozen.gate.sigmoid()).square().flatten()
         motion = b["flat"] | (b["stage"] == DOWN)
         selected = ~b["teacher"] & motion
         approach = ~b["teacher"] & ~motion & drive & b["valid"]
@@ -324,7 +308,7 @@ class Trainer:
     def loss(self, b, gap, phase):
         model = self.model
         h, priv, teacher = b["history"], b["priv"], b["teacher"]
-        mean, estimate, latent = model.policy(h, priv, teacher, b["owner"])
+        mean, encoded, teacher_latent = model.policy(h, priv, teacher)
         dist = Normal(mean, model.action_std())
         ratio = (dist.log_prob(b["action"]).sum(1)-b["logp"]).exp()
         clipped = ratio.clamp(.8, 1.2)
@@ -332,29 +316,31 @@ class Trainer:
         penalty = p3o_penalty(ratio, clipped, b["cost"], gap, b["roles"])
         regression = F.mse_loss(model.values(h[:, -1], priv), b["returns"])
         total = -reward + self.args.penalty*penalty + .5*regression - .002*dist.entropy().sum(-1).mean()
+        students = ~teacher
+        alignment = 1. - F.cosine_similarity(encoded.latent, teacher_latent.detach())
+        # Before contact the teacher can see an obstacle that the student cannot infer.
+        total = total + masked_avg(alignment, students & b["contact"])
+        total = total + self.args.balance * load_balance(encoded.weights, students)
+        if self.args.smoothness:
+            total = total + self.args.smoothness * temporal_loss(
+                model, h, b["following"], mean, b["done"], students,
+            )
         if phase != 1:
-            terrain = (~b["owner"]).nonzero().flatten()
-            if len(terrain):
-                total = total + model.predict_loss(
-                    estimate[terrain], priv[terrain], b["following"][terrain], ~b["done"][terrain],
-                    latent[terrain], b["contact"][terrain],
-                )
+            total = total + model.predict_loss(encoded, priv, b["following"], b["done"], b["contact"])
         if phase == 2:
-            total = total + self.retention(h, mean, b)
+            total = total + self.retention(h, mean, encoded.gate, b)
         straight = b["owner"] & (h[:, -1, 8] == 0.)
-        speed = h[:, -1, 6:7] / (RADIUS * WHEEL_SCALE)
+        speed = h[:, -1, 6:7] * model.decoder.wheel_gain
         total = total + .25 * masked_avg((mean[:, -4:] - speed).square().mean(1), straight)
-        stage_id, valid = b["stage"], b["valid"]
-        if phase != 0:
-            logits = model.router(h)
-            pos, neg = feedback_labels(stage_id, valid, b["onset"])
-            supervised = phase_loss(logits, stage_id, valid)
-            supervised += phase_loss(model.router.feedback_logits(h), stage_id, pos | neg)
-            supervised += flat_gate_loss(logits, b["flat"] & ~teacher & ~b["start"])
-            supervised += self.replay.gate_loss(model.router)
-            total = total + .1*supervised
-        transfer, gate = v7_mirror_losses(model, h, self.reflection, stage_id, valid & ~teacher, phase)
-        return total + .02*transfer + .01*gate
+
+        stage_id, valid = b["stage"], b["valid"] & students
+        pos, neg = feedback_labels(stage_id, valid, b["onset"])
+        supervised = phase_loss(encoded.gate, stage_id, valid)
+        supervised += phase_loss(encoded.feedback, stage_id, pos | neg)
+        supervised += flat_gate_loss(encoded.gate, b["flat"] & students & ~b["start"])
+        supervised += self.replay.gate_loss(model.student.router)
+        symmetry = mirror_loss(model, h, encoded, mean, self.reflection, valid)
+        return total + .1 * supervised + .02 * symmetry
 
     def update(self):
         self.iteration += 1
