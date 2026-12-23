@@ -1,4 +1,4 @@
-# CATS V8 · 轮足机器人平地运控与盲爬高台
+# CATS · 轮足机器人平地运控与盲爬高台
 
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](CATS/LICENSE)
 [![Python 3.11](https://img.shields.io/badge/Python-3.11-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -6,13 +6,23 @@
 [![MuJoCo](https://img.shields.io/badge/MuJoCo-3.8-00695C)](https://github.com/google-deepmind/mujoco)
 [![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-2.3.2-568203?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
 
+[测试视频](#测试视频) · [项目简介](#项目简介) · [运行步骤](#运行步骤) · [算法原理](#算法原理) · [课程与接触判定](#课程与接触判定) · [代码结构](#代码结构) · [参考与致谢](#参考与致谢)
+
+---
+
+## 测试视频
+
+<img width="900" height="500" alt="轮足机器人盲爬高台测试视频封面" src="https://github.com/user-attachments/assets/8f4a98a5-ffd7-497d-acbb-ffec2b0934d2" />
+
+[在 B 站观看测试视频](https://www.bilibili.com/video/BV1vsUuzoEre/?spm_id_from=333.1387.homepage.video_card.click)
+
+## 项目简介
+
 CATS 训练轮足机器人用一套策略完成平地行驶、登台和台面恢复滚行。**盲爬**指学生策略只接收速度指令和本体观测。它要从前轮转速下降、关节跟踪误差和机身姿态变化中判断何时需要抬腿，输入中没有相机图像、台阶高度或到台边的距离。
 
 V8 将行驶和登台的切换放在学生编码器中。四个专家先融合隐状态，再由共享解码器一次生成全部关节目标。
 
 仿真示例使用仓库已有的 [Go2W 模型](resources/go2w_description)。MuJoCo 和 Isaac Lab 共用任务、策略和训练器。训练可以从零开始，门控样本由仿真在线采集。
-
-[运行步骤](#运行步骤) · [算法原理](#算法原理) · [课程与接触判定](#课程与接触判定) · [代码结构](#代码结构) · [参考与致谢](#参考与致谢)
 
 ## 运行步骤
 
