@@ -1,4 +1,4 @@
-# Proof++
+# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion
 
 **English** · [简体中文](README_cn.md) · [Video demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [Upstream PROOF](https://github.com/syw-robotics/proof-loco)
 

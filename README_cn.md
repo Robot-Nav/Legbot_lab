@@ -1,4 +1,4 @@
-# Proof++
+# Proof++ · 基于分布外回退的四轮足机器人鲁棒感知与运动控制
 
 [English](README.md) · **简体中文** · [视频演示（哔哩哔哩）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [PROOF 原项目](https://github.com/syw-robotics/proof-loco)
 
