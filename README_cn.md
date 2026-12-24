@@ -12,7 +12,13 @@ DPRL（Depth Perception Reinforcement Learning）用前视深度图和本体感�
 
 本分支以 **Unitree Go2W** 为参考平台，在 [PROOF](https://syw-robotics.github.io/proof-loco/) 的感知回退方法上加入腿轮分组控制、轮载荷估计和循环策略微调。教师能看到仿真高度图，学生只读延迟深度帧和本体历史。画面失效时，学生可以关闭视觉分支，继续依靠本体信息控制腿和轮。
 
-仓库只提供仿真训练代码。Go2W 描述从宇树官方仓库单独获取，训练权重从头生成。演示视频中的机械结构、相机和控制配置可能与公开参考任务不同。
+仓库只提供仿真训练代码。Go2W 描述从宇树官方仓库单独获取，训练权重从头生成。
+
+## 视频演示
+
+[在哔哩哔哩观看四轮足机器人深度感知运动演示](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
+
+演示平台的机械结构、相机和控制配置可能与公开的 Go2W 参考任务不同。
 
 ## 训练路线
 
@@ -144,10 +150,13 @@ printf '%s\n' "$teacher_ckpt"
 
 每个策略步输出 16 个动作。前 12 维依次为右前、左前、右后、左后（FR、FL、RR、RL）各腿的髋、大腿、小腿位置偏移。末 4 维按同样顺序驱动车轮。两组动作分别进入带延迟的位置和速度控制器。
 
-$$
-q^* = q_0 + s\odot a_{\mathrm{leg}},\qquad
-\omega^* = \operatorname{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max}).
-$$
+```math
+q^*=\mathrm{clip}(q_0+s\odot a_{\mathrm{leg}},-10,10)
+```
+
+```math
+\omega^*=\mathrm{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max})
+```
 
 $s$ 对髋关节取 0.125，其余腿关节取 0.25。$r$ 为参考轮半径，$\omega_{\max}$ 从外部模型读取。单位轮动作对应 1 m/s 的轮缘线速度。左右镜像时交换同轴两侧，只有髋关节反号。轮角度会持续累积，因此本体观测使用轮速。
 
@@ -157,22 +166,25 @@ $s$ 对髋关节取 0.125，其余腿关节取 0.25。$r$ 为参考轮半径，$
 
 物理仿真频率为 200 Hz，控制频率为 50 Hz。每帧本体观测含角速度、重力投影、速度指令、腿关节位置、全部关节速度和上一动作，共 53 维。$p_t$ 表示归一化后的 10 帧历史，$x_t$ 是其中最新一帧，$H_t$ 是 $9\times18$ 高度图。
 
-$$
-u_t=E_p(p_t),\quad z_t=m_t\tanh E_h(H_t),\quad
-\bar a^T_t=f_T([u_t,x_t,z_t]).
-$$
+```math
+u_t=E_p(p_t),\qquad z_t=m_t\tanh(E_h(H_t))
+```
+
+```math
+\bar{a}_t^T=f_T([u_t,x_t,z_t])
+```
 
 教师在指定地形上以 0.4 的概率整回合关闭地形特征，即 $m_t=0$。掩码乘在编码之后，可以把整个地形特征置零。动作头接收 $32+53+32=117$ 维输入。价值网络始终读取完整高度图和 88 维特权观测。
 
 [教师 PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) 使用广义优势估计（$\gamma=0.99$，$\lambda=0.95$）。策略项最大化以下裁剪目标。
 
-$$
-J_{\mathrm{clip}}=
-\mathbb{E}_t\left[\min\left(
-\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,0.8,1.2)\hat A_t
-\right)\right],\qquad
-\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}.
-$$
+```math
+\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}
+```
+
+```math
+J_{\mathrm{clip}}=\mathbb{E}_t\left[\min\left(\rho_t\hat{A}_t,\mathrm{clip}(\rho_t,0.8,1.2)\hat{A}_t\right)\right]
+```
 
 本体特征的前 3 维估计机身线速度，接下来的 4 维估计各轮支撑载荷。直行且左右地形接近时，附加损失鼓励两侧腿协调运动，轮速仍可差速。熵项按 $H_{\mathrm{leg}}+0.5H_{\mathrm{wheel}}$ 计算。
 
@@ -182,16 +194,15 @@ $$
 
 训练时，`depth_corrupt` 与选中的最新帧对齐，**1 表示有效，0 表示失效**。它为教师和损失函数提供标签，学生只能从深度图与本体历史判断画面是否可信。
 
-CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，门控网络结合本体特征、方差和地形估计得到有效概率 $q_t$。门初始关闭，两个阈值之间保持上一步状态。
+CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，取值限制在 $[-8,5]$。门控网络结合本体特征、对数方差和地形估计，得到深度有效概率 $q_t$。门初始关闭，分数达到 0.8 时打开，低于 0.5 时关闭。两者之间保持上一步状态。
 
-$$
-g_t=\begin{cases}
-1 & q_t\ge 0.8,\\
-0 & q_t<0.5,\\
-g_{t-1} & \text{otherwise},
-\end{cases}
-\qquad a_t^S=f_S([u_t,x_t,g_t\mu_t]).
-$$
+```math
+\tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
+```
+
+```math
+a_t^S=f_S([u_t,x_t,g_t\mu_t])
+```
 
 例如，分数依次为 0.85、0.62、0.43、0.65 时，门依次为开、开、关、关。关门只屏蔽进入动作头的地形特征，时序模型仍在更新。
 
@@ -199,18 +210,25 @@ $$
 
 教师用深度有效标记作为 $m_t$，因此画面失效时，学生得到的是关闭地形分支后的教师动作和零地形目标。腿与轮分别计算动作均方误差，再按组平均，避免 12 个腿关节压低 4 个轮速目标的相对权重。
 
-$$
-\begin{aligned}
-L_{\mathrm{act}} &= \tfrac12\big(\operatorname{MSE}_{\mathrm{leg}}+\operatorname{MSE}_{\mathrm{wheel}}\big),\\
-L_{\mathrm{var}} &= \tfrac12\left\langle
-(z_t-\operatorname{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t
-\right\rangle,\\
-L_{\mathrm{distill}} &= 2\operatorname{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\operatorname{BCE}(q_t,m_t)
-+2\,\mathbf{1}_{k\ge500}L_{\mathrm{act}}.
-\end{aligned}
-$$
+```math
+L_{\mathrm{act}}=\frac{\mathrm{MSE}_{\mathrm{leg}}+\mathrm{MSE}_{\mathrm{wheel}}}{2}
+```
 
-$\operatorname{sg}$ 表示停止梯度，尖括号表示对样本和特征取平均。$k$ 为已经完成的蒸馏更新数。
+```math
+L_{\mathrm{var}}=\frac{1}{2}\left\langle(z_t-\mathrm{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t\right\rangle
+```
+
+$\mathrm{sg}$ 表示停止梯度，尖括号表示对样本和特征取平均。重构损失合并地形特征误差、方差损失和门控的二元交叉熵。
+
+```math
+L_{\mathrm{recon}}=2\,\mathrm{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\mathrm{BCE}(q_t,m_t)
+```
+
+记 $k$ 为已完成的蒸馏更新次数。总损失为
+
+```math
+L_{\mathrm{distill}}=L_{\mathrm{recon}}+2\,\mathbf{1}[k\ge 500]\,L_{\mathrm{act}}
+```
 
 前 500 次更新由教师控制机器人，学生学习地形特征、方差与门控。随后学生接管动作，动作头解冻，教师继续在学生访问的状态上提供监督。本体编码器和归一化统计量在蒸馏阶段保持冻结。
 
@@ -218,14 +236,15 @@ $\operatorname{sg}$ 表示停止梯度，尖括号表示对样本和特征取平
 
 [视觉 PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) 在 GRU 的动作均值上加入探索噪声，用学生自己采集的轨迹更新策略。价值网络单独拟合回报。动作模仿项约束学生与教师的差异，其余辅助项维持地形、速度和支撑载荷估计。
 
-$$
-\begin{aligned}
-L_{\mathrm{vision}} &= -J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}\\
-&\quad+0.1 L_{\mathrm{vel}}+0.1 L_{\mathrm{load}}+0.05 L_{\mathrm{pair}} .
-\end{aligned}
-$$
+```math
+L_{\mathrm{aux}}=0.1L_{\mathrm{vel}}+0.1L_{\mathrm{load}}+0.05L_{\mathrm{pair}}
+```
 
-其中 $L_{\mathrm{recon}}$ 为蒸馏损失的前三项之和，$L_{\mathrm{pair}}$ 衡量左右腿的动作协调性。此阶段允许本体编码器继续学习，归一化统计量保持不变。
+```math
+L_{\mathrm{vision}}=-J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}+L_{\mathrm{aux}}
+```
+
+辅助损失 $L_{\mathrm{aux}}$ 包含速度估计、轮载荷估计和左右腿协调三项。$L_{\mathrm{recon}}$ 沿用蒸馏阶段的重构损失。此阶段允许本体编码器继续学习，归一化统计量保持不变。
 
 ## 代码导航与排查
 

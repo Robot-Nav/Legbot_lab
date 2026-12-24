@@ -12,7 +12,13 @@ DPRL trains a wheeled quadruped to drive and step using forward depth images and
 
 This branch uses **Unitree Go2W** as the reference platform. It builds on [PROOF](https://syw-robotics.github.io/proof-loco/) with separate leg and wheel objectives, wheel load estimation and recurrent policy fine-tuning. A teacher sees a simulated heightmap. Its student receives only delayed depth frames and proprioceptive history. When the images become unreliable, the student can close the visual gate and keep controlling the legs and wheels from proprioception.
 
-The repository contains simulation training code. Fetch the robot description separately from Unitree and train the policies from scratch. The robot, camera and control settings in the demo may differ from the Go2W example.
+The repository contains simulation training code. Fetch the robot description separately from Unitree and train the policies from scratch.
+
+## Video demo
+
+[Watch wheeled quadruped locomotion with depth perception on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
+
+The robot, camera and control settings in the demo may differ from the Go2W example.
 
 ## Training stages
 
@@ -144,10 +150,13 @@ The first fine-tuning run restores the student from `go2w_vision_gru` and initia
 
 At each policy step the first 12 outputs specify hip, thigh and calf position offsets in front-right, front-left, rear-right, rear-left order (FR, FL, RR, RL). The last four drive the wheels in that same order. The position and velocity controllers have separate action delays.
 
-$$
-q^* = q_0 + s\odot a_{\mathrm{leg}},\qquad
-\omega^* = \operatorname{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max}).
-$$
+```math
+q^*=\mathrm{clip}(q_0+s\odot a_{\mathrm{leg}},-10,10)
+```
+
+```math
+\omega^*=\mathrm{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max})
+```
 
 The scale $s$ is 0.125 at the hips and 0.25 at the other leg joints. The reference wheel radius is $r$, and the external description supplies $\omega_{\max}$. A unit wheel action corresponds to 1 m/s at the rim. Mirroring swaps left and right and reverses only hip abduction. Proprioception uses wheel speeds because wheel angles accumulate over time.
 
@@ -157,22 +166,25 @@ The [rolling cost](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/c
 
 Physics runs at 200 Hz and the policy at 50 Hz. Each 53-element proprioceptive sample contains angular velocity, projected gravity, velocity commands, leg positions, all joint velocities and the previous action. Let $p_t$ denote ten normalized samples, $x_t$ the latest sample and $H_t$ the $9\times18$ heightmap.
 
-$$
-u_t=E_p(p_t),\quad z_t=m_t\tanh E_h(H_t),\quad
-\bar a^T_t=f_T([u_t,x_t,z_t]).
-$$
+```math
+u_t=E_p(p_t),\qquad z_t=m_t\tanh(E_h(H_t))
+```
+
+```math
+\bar{a}_t^T=f_T([u_t,x_t,z_t])
+```
 
 On eligible terrain, the teacher drops its terrain features for an entire episode with probability 0.4. Applying the mask after encoding makes the terrain vector exactly zero when $m_t=0$. The action head receives $32+53+32=117$ features. The critic always sees the full heightmap and 88 privileged observations.
 
 [Teacher PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) uses generalized advantage estimation with $\gamma=0.99$ and $\lambda=0.95$. The policy maximizes the clipped surrogate
 
-$$
-J_{\mathrm{clip}}=
-\mathbb{E}_t\left[\min\left(
-\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,0.8,1.2)\hat A_t
-\right)\right],\qquad
-\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}.
-$$
+```math
+\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}
+```
+
+```math
+J_{\mathrm{clip}}=\mathbb{E}_t\left[\min\left(\rho_t\hat{A}_t,\mathrm{clip}(\rho_t,0.8,1.2)\hat{A}_t\right)\right]
+```
 
 The first three proprioceptive features estimate base linear velocity. The next four estimate wheel loads. A coordination loss encourages mirrored leg motion during straight travel over laterally similar terrain, leaving the wheels free to steer. The entropy term uses $H_{\mathrm{leg}}+0.5H_{\mathrm{wheel}}$.
 
@@ -182,16 +194,15 @@ The [virtual camera](source/proof_parkour/proof_parkour/tasks/locomotion/parkour
 
 During training, `depth_corrupt` is aligned with the newest selected frame. **One means valid and zero means corrupted.** The teacher and the loss use this label. The student infers reliability from depth and proprioception alone.
 
-A CNN and a GRU or RSSM predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. It starts closed and retains its state between two thresholds.
+A CNN and a GRU or RSSM predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$ clipped to $[-8,5]$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. The gate starts closed, opens at 0.8 or above and closes below 0.5. Between these thresholds it retains its previous state.
 
-$$
-g_t=\begin{cases}
-1 & q_t\ge 0.8,\\
-0 & q_t<0.5,\\
-g_{t-1} & \text{otherwise},
-\end{cases}
-\qquad a_t^S=f_S([u_t,x_t,g_t\mu_t]).
-$$
+```math
+\tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
+```
+
+```math
+a_t^S=f_S([u_t,x_t,g_t\mu_t])
+```
 
 For example, scores of 0.85, 0.62, 0.43 and 0.65 yield open, open, closed and closed. Closing the gate zeros the terrain contribution to the action head while the recurrent memory keeps updating.
 
@@ -199,18 +210,25 @@ For example, scores of 0.85, 0.62, 0.43 and 0.65 yield open, open, closed and cl
 
 The teacher uses the depth validity label as $m_t$. An invalid frame therefore gets a zero terrain target and the action of the teacher with its terrain branch disabled. We average the leg and wheel errors separately before combining them so that the twelve leg outputs and four wheel outputs have equal weight.
 
-$$
-\begin{aligned}
-L_{\mathrm{act}} &= \tfrac12\big(\operatorname{MSE}_{\mathrm{leg}}+\operatorname{MSE}_{\mathrm{wheel}}\big),\\
-L_{\mathrm{var}} &= \tfrac12\left\langle
-(z_t-\operatorname{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t
-\right\rangle,\\
-L_{\mathrm{distill}} &= 2\operatorname{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\operatorname{BCE}(q_t,m_t)
-+2\,\mathbf{1}_{k\ge500}L_{\mathrm{act}}.
-\end{aligned}
-$$
+```math
+L_{\mathrm{act}}=\frac{\mathrm{MSE}_{\mathrm{leg}}+\mathrm{MSE}_{\mathrm{wheel}}}{2}
+```
 
-Here $\operatorname{sg}$ stops gradients, angle brackets denote the mean over samples and features, and $k$ counts completed distillation updates.
+```math
+L_{\mathrm{var}}=\frac{1}{2}\left\langle(z_t-\mathrm{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t\right\rangle
+```
+
+Here $\mathrm{sg}$ stops gradients and angle brackets denote the mean over samples and features. The reconstruction loss combines terrain feature error, variance loss and binary cross-entropy for the gate.
+
+```math
+L_{\mathrm{recon}}=2\,\mathrm{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\mathrm{BCE}(q_t,m_t)
+```
+
+After $k$ completed updates, the total distillation loss is
+
+```math
+L_{\mathrm{distill}}=L_{\mathrm{recon}}+2\,\mathbf{1}[k\ge 500]\,L_{\mathrm{act}}
+```
 
 The teacher controls the robot for the first 500 updates while the student learns terrain features, variance and gating. Then the student acts, its action head unfreezes and the teacher labels states visited by the student. The proprioceptive encoder and its normalization statistics remain frozen during distillation.
 
@@ -218,14 +236,15 @@ The teacher controls the robot for the first 500 updates while the student learn
 
 [Vision PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) adds exploration noise to the GRU action mean and optimizes the student on its own trajectories. The critic fits returns separately. The action loss anchors the policy to its teacher while the other terms preserve terrain, velocity and support estimates.
 
-$$
-\begin{aligned}
-L_{\mathrm{vision}} &= -J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}\\
-&\quad+0.1 L_{\mathrm{vel}}+0.1 L_{\mathrm{load}}+0.05 L_{\mathrm{pair}} .
-\end{aligned}
-$$
+```math
+L_{\mathrm{aux}}=0.1L_{\mathrm{vel}}+0.1L_{\mathrm{load}}+0.05L_{\mathrm{pair}}
+```
 
-Here $L_{\mathrm{recon}}$ collects the first three terms of the distillation loss and $L_{\mathrm{pair}}$ measures left-right leg coordination. The proprioceptive encoder can adapt during this stage. Its normalization statistics remain fixed.
+```math
+L_{\mathrm{vision}}=-J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}+L_{\mathrm{aux}}
+```
+
+The auxiliary loss $L_{\mathrm{aux}}$ combines velocity estimation, wheel load estimation and left-right leg coordination. The reconstruction term $L_{\mathrm{recon}}$ is the same as in distillation. The proprioceptive encoder can adapt during this stage. Its normalization statistics remain fixed.
 
 ## Code guide and troubleshooting
 
