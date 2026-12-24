@@ -14,7 +14,7 @@ Proof-WF 和 Proof-MoE 用深度感知强化学习训练四轮足机器人的越
 | 框架 | 策略网络 | 价值网络 | 视觉学生 |
 | --- | --- | --- | --- |
 | [Proof-WF](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) | 共享 MLP，直接输出腿轮动作 | 单价值头 | GRU 或 RSSM |
-| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | 共享运动特征叠加 4 个专家的隐状态残差 | 按地形选择 4 个价值头之一 | GRU |
+| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | 共享运动特征叠加 4 个专家的隐状态残差 | 按地形选择 4 个价值头之一 | GRU 或 RSSM |
 
 Proof-MoE 针对多地形联合训练中的技能退化。比如从坡地转到沟槽和高台训练后，仍用预训练策略约束机器人在坡地上的动作。
 
@@ -26,9 +26,12 @@ flowchart LR
     WT --> WG[GRU 蒸馏]
     WT --> WR[RSSM 蒸馏]
     WG --> WP[视觉 PPO]
+    WR --> WP
     M[Proof-MoE] --> MT[多专家高度图教师]
     MT --> MG[多专家 GRU 蒸馏]
+    MT --> MR[多专家 RSSM 蒸馏]
     MG --> MP[多专家视觉 PPO]
+    MR --> MP
 ```
 
 ## 安装与模型准备
@@ -86,7 +89,7 @@ python scripts/list_envs.py
 
 ### 3. 检查训练环境
 
-`scripts/list_envs.py` 应列出 5 个任务。以下命令分别在 CPU 上跑一次教师更新，检查模型加载、采样和保存。首次运行会编译 Warp 内核。
+`scripts/list_envs.py` 应列出 6 个任务。以下命令分别在 CPU 上跑一次教师更新，检查模型加载、采样和保存。首次运行会编译 Warp 内核。
 
 ```bash
 for family in Proof-WF Proof-MoE; do
@@ -111,30 +114,30 @@ latest_teacher() {
 
 `--pretrain_terrain` 先在坡面、普通楼梯和离散障碍上训练。去掉该选项并加 `--resume` 后，教师继续学习沟槽、高台等地形。默认恢复最近的运行，也可用 `--load_run` 和 `--checkpoint` 指定运行目录名与权重文件名。多组实验并行时，请手动指定对应的跑酷教师权重。
 
+两套框架都可以从各自的跑酷教师直接蒸馏 GRU 或 RSSM。每个学生单独保存权重，切换记忆模型时从同一教师重新蒸馏。
+
 ### Proof-WF
 
 ```bash
 wf_teacher=Proof-WF-Heightmap-Parkour-PPO-Go2W
-wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
-
 "${train[@]}" --task "$wf_teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$wf_teacher" --resume --max_iterations 8500
-
 wf_ckpt="$(latest_teacher proof_wf_go2w_heightmap)"
-"${train[@]}" --task "$wf_gru" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-Proof-WF 还可以从同一教师直接蒸馏 RSSM 学生，权重保存在 `proof_wf_go2w_vision_rssm`。
+下例蒸馏 GRU。训练 RSSM 时，把 `wf_student` 设为 `$wf_rssm`。
 
 ```bash
-"${train[@]}" --task Proof-WF-Vision-Parkour-RSSM-Distill-Go2W \
-  --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
+wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
+wf_rssm=Proof-WF-Vision-Parkour-RSSM-Distill-Go2W
+wf_student="$wf_gru"
+"${train[@]}" --task "$wf_student" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-可选的 GRU 视觉 PPO 微调使用单张 GPU。
+可选的视觉 PPO 微调使用单张 GPU。
 
 ```bash
-"${train[@]}" --task "$wf_gru" --resume --vision_ppo \
+"${train[@]}" --task "$wf_student" --resume --vision_ppo \
   --teacher_checkpoint "$wf_ckpt" --max_iterations 500
 ```
 
@@ -144,23 +147,28 @@ Proof-WF 还可以从同一教师直接蒸馏 RSSM 学生，权重保存在 `pro
 
 ```bash
 moe_teacher=Proof-MoE-Heightmap-Parkour-PPO-Go2W
-moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
-
 "${train[@]}" --task "$moe_teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$moe_teacher" --resume --retention_coef 0.1 --max_iterations 8500
-
 moe_ckpt="$(latest_teacher proof_moe_go2w_heightmap)"
-"${train[@]}" --task "$moe_gru" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
 ```
 
-可选的 GRU 视觉 PPO 微调使用单张 GPU。
+下例蒸馏 RSSM。训练 GRU 时，把 `moe_student` 设为 `$moe_gru`。
 
 ```bash
-"${train[@]}" --task "$moe_gru" --resume --vision_ppo \
+moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
+moe_rssm=Proof-MoE-Vision-Parkour-RSSM-Distill-Go2W
+moe_student="$moe_rssm"
+"${train[@]}" --task "$moe_student" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
+```
+
+可选的视觉 PPO 微调使用单张 GPU。
+
+```bash
+"${train[@]}" --task "$moe_student" --resume --vision_ppo \
   --teacher_checkpoint "$moe_ckpt" --max_iterations 500
 ```
 
-首次微调从对应的 `*_vision_gru` 目录恢复学生，从教师权重初始化价值网络。后续继续微调时保留 `--vision_ppo`，程序会恢复微调后的价值网络与优化器。
+首次微调从对应的 `*_vision_gru` 或 `*_vision_rssm` 目录恢复学生，从教师权重初始化价值网络。继续微调时保留 `--vision_ppo`，程序会恢复价值网络与优化器。
 
 ## 算法与实现
 
@@ -176,7 +184,7 @@ X_t=[u_t,x_t,b_t v_t],\qquad w_t=\mathrm{softmax}(R(X_t))
 h_t=F(X_t)+b_t\sum_{i=1}^{4}w_{t,i}E_i(X_t),\qquad a_t=D(h_t)
 ```
 
-共享网络的层宽为 `512 → 256 → 128`。每个专家用一个 64 维隐藏层生成 128 维残差，四个专家全部参与计算。加权融合后，由同一个解码器输出 16 维动作。门关闭时，地形输入和专家残差同时归零，GRU 仍更新记忆。蒸馏初始化会复制教师的共享网络、路由器、专家和解码器。
+共享网络的层宽为 `512 → 256 → 128`。每个专家用一个 64 维隐藏层生成 128 维残差，四个专家全部参与计算。加权融合后，由同一个解码器输出 16 维动作。门关闭时，地形输入和专家残差同时归零，GRU 或 RSSM 仍更新记忆。蒸馏初始化会复制教师的共享网络、路由器、专家和解码器。
 
 ### 地形价值头与旧技能保持
 
@@ -250,7 +258,7 @@ J_{\mathrm{clip}}=\mathbb{E}_t\left[\min\left(\rho_t\hat{A}_t,\mathrm{clip}(\rho
 
 训练时，`depth_corrupt` 与选中的最新帧对齐，**1 表示有效，0 表示失效**。它为教师和损失函数提供标签，学生只能从深度图与本体历史判断画面是否可信。
 
-CNN 与 GRU（Proof-WF 也可选 RSSM）预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，取值限制在 $[-8,5]$。门控网络结合本体特征、对数方差和地形估计，得到深度有效概率 $q_t$。门初始关闭，分数达到 0.8 时打开，低于 0.5 时关闭。两者之间保持上一步状态。
+CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，取值限制在 $[-8,5]$。门控网络结合本体特征、对数方差和地形估计，得到深度有效概率 $q_t$。门初始关闭，分数达到 0.8 时打开，低于 0.5 时关闭。两者之间保持上一步状态。
 
 ```math
 \tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
@@ -261,6 +269,20 @@ a_t^S=f_S([u_t,x_t,g_t\mu_t])
 ```
 
 例如，分数依次为 0.85、0.62、0.43、0.65 时，门依次为开、开、关、关。门关闭时，时序模型仍在更新。
+
+### RSSM 状态更新
+
+[RSSM 记忆模块](source/z_rl_proof/proof_rl/modules/rssm_memory.py) 保留 128 维确定性状态 $d_t$ 和 32 维后验均值 $s_t$。先用上一步状态推进记忆，再结合本体特征 $u_t$ 和深度图编码 $c_t$ 更新后验。训练和推理均使用后验均值。
+
+```math
+d_t=T(d_{t-1},s_{t-1}),\qquad s_t=P(d_t,u_t,c_t)
+```
+
+```math
+\mu_t=\tanh(H([d_t,s_t]))
+```
+
+输出的 32 维地形特征与 GRU 接口一致。Proof-MoE 的感知门使用该特征控制四个专家的残差。视觉 PPO 按环境回放时，同时恢复两组状态与门状态。单个环境结束时，只清空该环境的记忆。
 
 ### 蒸馏目标
 
@@ -290,7 +312,7 @@ L_{\mathrm{distill}}=L_{\mathrm{recon}}+2\,\mathbf{1}[k\ge 500]\,L_{\mathrm{act}
 
 ### 蒸馏后的循环 PPO
 
-[视觉 PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) 在 GRU 的动作均值上加入探索噪声，用学生自己采集的轨迹更新策略。价值网络单独拟合回报。动作模仿项约束学生与教师的差异，其余辅助项维持地形、速度和支撑载荷估计。
+[视觉 PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) 在学生策略的动作均值上加入探索噪声，用学生自己采集的轨迹更新策略。价值网络单独拟合回报。动作模仿项约束学生与教师的差异，其余辅助项维持地形、速度和支撑载荷估计。
 
 ```math
 L_{\mathrm{aux}}=0.1L_{\mathrm{vel}}+0.1L_{\mathrm{load}}+0.05L_{\mathrm{pair}}

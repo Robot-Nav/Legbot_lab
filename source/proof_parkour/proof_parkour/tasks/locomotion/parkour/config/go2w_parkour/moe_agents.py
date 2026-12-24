@@ -5,7 +5,14 @@ from dataclasses import fields
 from isaaclab.utils import configclass
 from proof_rl.rl_cfg import ProofGateDistillationAlgorithmCfg
 
-from .agents import Go2WGruRunnerCfg, Go2WTeacherRunnerCfg, VisionPPOCfg, WheeledPPOCfg, configure_vision_ppo
+from .agents import (
+    Go2WGruRunnerCfg,
+    Go2WRssmRunnerCfg,
+    Go2WTeacherRunnerCfg,
+    VisionPPOCfg,
+    WheeledPPOCfg,
+    configure_vision_ppo,
+)
 
 
 @configclass
@@ -56,6 +63,14 @@ class MoEGruRunnerCfg(Go2WGruRunnerCfg):
     student = _gru.student.replace(class_name="proof_rl.models.latent_moe:MoEStudent")
     teacher = _gru.teacher.replace(class_name="proof_rl.models.latent_moe:MoETeacher")
     algorithm = _inherit(_gru.algorithm, MoEDistillationCfg)
+
+
+@configclass
+class MoERssmRunnerCfg(MoEGruRunnerCfg):
+    """Use the RSSM posterior mean with the same teacher, routing loss and action head."""
+
+    experiment_name = "proof_moe_go2w_vision_rssm"
+    student = Go2WRssmRunnerCfg().student.replace(class_name="proof_rl.models.latent_moe:MoERssmStudent")
 
 
 def configure_moe_vision_ppo(agent):

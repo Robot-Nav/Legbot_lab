@@ -1,4 +1,4 @@
-"""Fine-tune a distilled GRU student with PPO and a privileged heightmap critic."""
+"""Fine-tune a distilled GRU or RSSM student with PPO and a privileged heightmap critic."""
 
 import math
 
@@ -8,6 +8,15 @@ from torch import nn
 from z_rl.models.construction import build_model
 
 from .wheeled import WheeledDistillation, paired_leg_loss, privileged_term
+
+
+def select_memory(state, ids):
+    """Select environments on axis 1 of a GRU state or both components of an RSSM state."""
+    if state is None:
+        return None
+    if isinstance(state, tuple):
+        return tuple(component[:, ids].clone() for component in state)
+    return state[:, ids].clone()
 
 
 def gae(rewards, values, dones, last, gamma, lam):
@@ -88,7 +97,7 @@ class VisionPPO(WheeledDistillation):
 
     def act(self, obs):
         if not self.student_ready or not self.critic_ready:
-            raise RuntimeError("Vision PPO requires a distilled GRU student and a heightmap PPO critic.")
+            raise RuntimeError("Vision PPO requires a distilled student and a heightmap PPO critic.")
         t = self.storage.step
         if t == 0:
             self.start_hidden = self.student.get_hidden_state()
@@ -128,10 +137,9 @@ class VisionPPO(WheeledDistillation):
         return 0.0
 
     def _sequence(self, ids, critic_obs):
-        """Restore the GRU and gate at the start of the rollout, then replay each reset."""
+        """Restore memory and the gate at the start of the rollout, then replay each reset."""
         st = self.storage
-        h = self.start_hidden
-        self.student.reset(hidden_state=None if h is None else h[:, ids].clone())
+        self.student.reset(hidden_state=select_memory(self.start_hidden, ids))
         if self.start_gate is not None:
             self.student.latent_adapter._gate_open = self.start_gate[ids].clone()
 
@@ -201,7 +209,9 @@ class VisionPPO(WheeledDistillation):
                 if not torch.isfinite(metrics).all() or not torch.isfinite(loss):
                     raise FloatingPointError("Non-finite vision PPO loss or metric.")
                 if not rows and kl > 1e-3:
-                    raise RuntimeError(f"GRU replay differs from the rollout before optimization (KL={kl:.5f}).")
+                    raise RuntimeError(
+                        f"Recurrent replay differs from the rollout before optimization (KL={kl:.5f})."
+                    )
                 rows.append(metrics)
                 # Skip stale policy samples. Their returns remain useful for the critic.
                 if kl < 3.0 * target_kl:

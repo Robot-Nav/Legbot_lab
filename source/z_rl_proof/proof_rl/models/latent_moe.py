@@ -8,6 +8,7 @@ from z_rl.modules import MLP, MoE
 from z_rl.utils import get_param
 
 from .proof_gate_student_gru_model import ProofGateGruStudentVisionModel
+from .proof_gate_student_rssm_model import ProofGateRssmStudentVisionModel
 from .proof_masked_teacher_model import ProofMaskedTeacherEncoderModel
 
 
@@ -51,7 +52,7 @@ class LatentMoEHead(nn.Module):
 
 
 class _MoEActor:
-    """Install an identical, transferable actor head on both encoders."""
+    """Install an identical, transferable actor head on the teacher and both students."""
 
     def __init__(self, *args, num_experts=4, **kwargs):
         self.num_experts = num_experts
@@ -76,9 +77,18 @@ class MoETeacher(_MoEActor, ProofMaskedTeacherEncoderModel):
 
 
 class MoEStudent(_MoEActor, ProofGateGruStudentVisionModel):
-    """The recurrent student's hysteresis gate controls both terrain and residual."""
+    """The GRU student's hysteresis gate controls both terrain and residual."""
 
     def as_onnx(self, verbose=False):
         from .latent_moe_export import StudentExport
 
         return StudentExport(self)
+
+
+class MoERssmStudent(_MoEActor, ProofGateRssmStudentVisionModel):
+    """Use RSSM posterior means with the same teacher head and visual fallback."""
+
+    def as_onnx(self, verbose=False):
+        from .latent_moe_export import RssmStudentExport
+
+        return RssmStudentExport(self)

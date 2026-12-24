@@ -14,7 +14,7 @@ Both frameworks use the **Unitree Go2W** as a reference wheeled quadruped and bu
 | Framework | Actor | Critic | Depth student |
 | --- | --- | --- | --- |
 | [Proof-WF](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) | One MLP for leg and wheel commands | Single value head | GRU or RSSM |
-| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | Shared motion features with four latent residual experts | Four terrain-specific value heads | GRU |
+| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | Shared motion features with four latent residual experts | Four terrain-specific value heads | GRU or RSSM |
 
 Proof-MoE targets skill loss during mixed-terrain training. For example, while the teacher learns gaps and ledges, a frozen warm-up policy still supervises its actions on slopes.
 
@@ -26,9 +26,12 @@ flowchart LR
     WT --> WG[GRU distillation]
     WT --> WR[RSSM distillation]
     WG --> WP[Vision PPO]
+    WR --> WP
     M[Proof-MoE] --> MT[MoE heightmap teacher]
     MT --> MG[MoE GRU distillation]
+    MT --> MR[MoE RSSM distillation]
     MG --> MP[MoE vision PPO]
+    MR --> MP
 ```
 
 ## Installation and robot model
@@ -86,7 +89,7 @@ python scripts/list_envs.py
 
 ### 3. Check the training environment
 
-`scripts/list_envs.py` should list five tasks. These CPU checks run one teacher update per framework, including model loading, sampling and saving. Warp compiles kernels on first use.
+`scripts/list_envs.py` should list six tasks. These CPU checks run one teacher update per framework, including model loading, sampling and saving. Warp compiles kernels on first use.
 
 ```bash
 for family in Proof-WF Proof-MoE; do
@@ -111,30 +114,30 @@ latest_teacher() {
 
 Start on slopes, ordinary stairs and discrete obstacles with `--pretrain_terrain`. Replace it with `--resume` for mixed parkour terrain including gaps and ledges. The runner resumes the latest run by default. Use `--load_run` and `--checkpoint` to select a run directory and file. When training several experiments, set the teacher path explicitly.
 
+Each framework can distill either a GRU or an RSSM from its own parkour teacher. The students use separate checkpoints. To switch memory models, start a new distillation from the same teacher.
+
 ### Proof-WF
 
 ```bash
 wf_teacher=Proof-WF-Heightmap-Parkour-PPO-Go2W
-wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
-
 "${train[@]}" --task "$wf_teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$wf_teacher" --resume --max_iterations 8500
-
 wf_ckpt="$(latest_teacher proof_wf_go2w_heightmap)"
-"${train[@]}" --task "$wf_gru" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-Proof-WF also supports distilling an RSSM student directly from the same teacher. Its checkpoints go to `proof_wf_go2w_vision_rssm`.
+This example distills a GRU student. For RSSM, set `wf_student` to `$wf_rssm`.
 
 ```bash
-"${train[@]}" --task Proof-WF-Vision-Parkour-RSSM-Distill-Go2W \
-  --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
+wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
+wf_rssm=Proof-WF-Vision-Parkour-RSSM-Distill-Go2W
+wf_student="$wf_gru"
+"${train[@]}" --task "$wf_student" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-Optional GRU fine-tuning runs on a single GPU.
+Optional vision PPO fine-tuning runs on a single GPU.
 
 ```bash
-"${train[@]}" --task "$wf_gru" --resume --vision_ppo \
+"${train[@]}" --task "$wf_student" --resume --vision_ppo \
   --teacher_checkpoint "$wf_ckpt" --max_iterations 500
 ```
 
@@ -144,23 +147,28 @@ Switching from warm-up to parkour freezes a copy of the warm-up actor. `--retent
 
 ```bash
 moe_teacher=Proof-MoE-Heightmap-Parkour-PPO-Go2W
-moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
-
 "${train[@]}" --task "$moe_teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$moe_teacher" --resume --retention_coef 0.1 --max_iterations 8500
-
 moe_ckpt="$(latest_teacher proof_moe_go2w_heightmap)"
-"${train[@]}" --task "$moe_gru" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
 ```
 
-Optional GRU fine-tuning runs on a single GPU.
+This example distills an RSSM student. For GRU, set `moe_student` to `$moe_gru`.
 
 ```bash
-"${train[@]}" --task "$moe_gru" --resume --vision_ppo \
+moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
+moe_rssm=Proof-MoE-Vision-Parkour-RSSM-Distill-Go2W
+moe_student="$moe_rssm"
+"${train[@]}" --task "$moe_student" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
+```
+
+Optional vision PPO fine-tuning runs on a single GPU.
+
+```bash
+"${train[@]}" --task "$moe_student" --resume --vision_ppo \
   --teacher_checkpoint "$moe_ckpt" --max_iterations 500
 ```
 
-The first fine-tuning run restores the student from the matching `*_vision_gru` directory and initializes the critic from its teacher. Keep `--vision_ppo` on subsequent resumes to restore the fine-tuned critic and optimizer.
+The first fine-tuning run restores the student from the corresponding `*_vision_gru` or `*_vision_rssm` directory and initializes the critic from the teacher. Keep `--vision_ppo` on subsequent resumes to restore the fine-tuned critic and optimizer.
 
 ## Method
 
@@ -176,7 +184,7 @@ X_t=[u_t,x_t,b_t v_t],\qquad w_t=\mathrm{softmax}(R(X_t))
 h_t=F(X_t)+b_t\sum_{i=1}^{4}w_{t,i}E_i(X_t),\qquad a_t=D(h_t)
 ```
 
-The shared network has widths `512 → 256 → 128`. Each of four experts maps its input through a 64-unit hidden layer to a 128-dimensional residual. A single decoder maps the combined features to 16 commands. With the gate closed, both the terrain input and residual are zero. The GRU keeps updating. Distillation copies the shared network, router, experts and decoder from the teacher.
+The shared network has widths `512 → 256 → 128`. Each of four experts maps its input through a 64-unit hidden layer to a 128-dimensional residual. A single decoder maps the combined features to 16 commands. With the gate closed, both the terrain input and residual are zero. The GRU or RSSM keeps updating. Distillation copies the shared network, router, experts and decoder from the teacher.
 
 ### Terrain value heads and skill retention
 
@@ -250,7 +258,7 @@ The [virtual camera](source/proof_parkour/proof_parkour/tasks/locomotion/parkour
 
 During training, `depth_corrupt` is aligned with the newest selected frame. **One means valid and zero means corrupted.** The teacher and the loss use this label. The student infers reliability from depth and proprioception alone.
 
-A CNN and a GRU (or RSSM in Proof-WF) predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$ clipped to $[-8,5]$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. The gate starts closed, opens at 0.8 or above and closes below 0.5. Between these thresholds it retains its previous state.
+A CNN and a GRU or RSSM predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$ clipped to $[-8,5]$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. The gate starts closed, opens at 0.8 or above and closes below 0.5. Between these thresholds it retains its previous state.
 
 ```math
 \tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
@@ -261,6 +269,20 @@ a_t^S=f_S([u_t,x_t,g_t\mu_t])
 ```
 
 For example, scores of 0.85, 0.62, 0.43 and 0.65 yield open, open, closed and closed. Closing the gate zeros the terrain contribution to the action head while the recurrent memory keeps updating.
+
+### RSSM state update
+
+The [RSSM memory](source/z_rl_proof/proof_rl/modules/rssm_memory.py) tracks a 128-dimensional deterministic state $d_t$ and a 32-dimensional posterior mean $s_t$. The transition advances the previous state. Proprioceptive features $u_t$ and depth features $c_t$ then update the posterior. Training and inference both use its mean.
+
+```math
+d_t=T(d_{t-1},s_{t-1}),\qquad s_t=P(d_t,u_t,c_t)
+```
+
+```math
+\mu_t=\tanh(H([d_t,s_t]))
+```
+
+The resulting 32-dimensional terrain feature matches the GRU interface. In Proof-MoE the perception gate uses this feature to control the expert residual. Vision PPO restores both states and the gate for each replayed sequence. Episode resets clear only the affected environments.
 
 ### Distillation objective
 
@@ -290,7 +312,7 @@ The teacher controls the robot for the first 500 updates while the student learn
 
 ### Recurrent PPO after distillation
 
-[Vision PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) adds exploration noise to the GRU action mean and optimizes the student on its own trajectories. The critic fits returns separately. The action loss anchors the policy to its teacher while the other terms preserve terrain, velocity and support estimates.
+[Vision PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) adds exploration noise to the student’s action mean and optimizes the student on its own trajectories. The critic fits returns separately. The action loss anchors the policy to its teacher while the other terms preserve terrain, velocity and support estimates.
 
 ```math
 L_{\mathrm{aux}}=0.1L_{\mathrm{vel}}+0.1L_{\mathrm{load}}+0.05L_{\mathrm{pair}}

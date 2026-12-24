@@ -7,6 +7,7 @@ WF_GRU = "Proof-WF-Vision-Parkour-GRU-Distill-Go2W"
 WF_RSSM = "Proof-WF-Vision-Parkour-RSSM-Distill-Go2W"
 MOE_TEACHER = "Proof-MoE-Heightmap-Parkour-PPO-Go2W"
 MOE_GRU = "Proof-MoE-Vision-Parkour-GRU-Distill-Go2W"
+MOE_RSSM = "Proof-MoE-Vision-Parkour-RSSM-Distill-Go2W"
 
 TRAINING_TASKS = {
     WF_TEACHER: ("env_cfg", "ProofHeightmapParkourGo2WEnvCfg", "agents", "Go2WTeacherRunnerCfg"),
@@ -14,6 +15,7 @@ TRAINING_TASKS = {
     WF_RSSM: ("env_cfg", "ProofVisionParkourGo2WEnvCfg", "agents", "Go2WRssmRunnerCfg"),
     MOE_TEACHER: ("moe_env", "MoEHeightmapEnvCfg", "moe_agents", "MoETeacherRunnerCfg"),
     MOE_GRU: ("moe_env", "MoEVisionEnvCfg", "moe_agents", "MoEGruRunnerCfg"),
+    MOE_RSSM: ("moe_env", "MoEVisionEnvCfg", "moe_agents", "MoERssmRunnerCfg"),
 }
 
 for task_id, (env_module, env_name, agent_module, runner) in TRAINING_TASKS.items():

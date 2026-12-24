@@ -163,7 +163,7 @@ class Go2WRssmRunnerCfg(Go2WGruRunnerCfg):
 
 @configclass
 class VisionPPOCfg(ProofGateDistillationAlgorithmCfg):
-    """Train the GRU actor using full sequences with a separate privileged critic."""
+    """Train the recurrent actor using full sequences with a separate privileged critic."""
 
     class_name: str = "proof_rl.algorithms.vision_ppo:VisionPPO"
     critic_cfg: ZRlMLPModelCfg = _TEACHER.critic.copy()
@@ -182,11 +182,11 @@ class VisionPPOCfg(ProofGateDistillationAlgorithmCfg):
 
 
 def configure_vision_ppo(agent):
-    """Fine-tune a distilled GRU student without changing its observation or action layout."""
-    if not isinstance(agent.student.latent_spec, ProofGateGruStudentLatentSpecCfg) or isinstance(
-        agent.student.latent_spec, ProofGateRssmStudentLatentSpecCfg
+    """Fine-tune a distilled GRU or RSSM student with its original observation and action layout."""
+    if not isinstance(
+        agent.student.latent_spec, (ProofGateGruStudentLatentSpecCfg, ProofGateRssmStudentLatentSpecCfg)
     ):
-        raise ValueError("Vision PPO requires a Go2W GRU student.")
+        raise ValueError("Vision PPO requires a Go2W GRU or RSSM student.")
     agent.obs_groups["critic"] = list(_TEACHER.obs_groups["critic"])
     agent.algorithm = VisionPPOCfg(
         offload_observations=True,

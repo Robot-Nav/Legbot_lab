@@ -10,6 +10,7 @@ from z_rl.models.construction import build_model, init_cnn_weights, init_head_we
 from z_rl.storage import RolloutStorage
 from z_rl.utils import resolve_class, resolve_obs_groups, resolve_target_obs_term_selector
 
+from ..modules.rssm_memory import DeterministicRSSMMemory
 from .proof_gate_distillation import ProofGateDistillation
 
 
@@ -125,6 +126,23 @@ class HostObservationStorage(RolloutStorage):
 
 class WheeledDistillation(FrameworkCheckpoint, ProofGateDistillation):
     """Give both actuator groups equal weight regardless of the number of joints."""
+
+    @property
+    def student_memory(self):
+        return "RSSM" if isinstance(self._raw_student.latent_adapter.rnn, DeterministicRSSMMemory) else "GRU"
+
+    def save(self):
+        state = super().save()
+        state["student_memory"] = self.student_memory
+        return state
+
+    def load(self, loaded_dict, load_cfg, strict):
+        # Teachers initialize either student. Only student resumes require matching memory.
+        if "student_state_dict" in loaded_dict and (load_cfg is None or load_cfg.get("student")):
+            memory = loaded_dict.get("student_memory")
+            if memory is not None and memory != self.student_memory:
+                raise ValueError(f"Cannot resume {self.student_memory} training from {memory} student weights.")
+        return super().load(loaded_dict, load_cfg, strict)
 
     @staticmethod
     def construct_algorithm(obs, env, cfg, device):

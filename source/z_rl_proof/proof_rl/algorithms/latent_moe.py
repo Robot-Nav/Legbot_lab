@@ -1,4 +1,4 @@
-"""Proof-MoE losses for heightmap PPO, GRU distillation and recurrent PPO."""
+"""Proof-MoE losses for heightmap PPO, depth distillation and recurrent PPO."""
 
 from copy import deepcopy
 
@@ -80,7 +80,7 @@ class MoEPPO(WheeledPPO):
 
 
 class MoEDistillation(WheeledDistillation):
-    """The teacher head stays fixed during latent warm-up, then the student router adapts."""
+    """After latent warm-up, train the student's router and experts with the action decoder."""
 
     framework = "Proof-MoE"
 

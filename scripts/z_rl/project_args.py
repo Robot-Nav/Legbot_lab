@@ -10,7 +10,7 @@ def add_train_arguments(parser):
         "--pretrain_terrain", action="store_true", help="Warm up the heightmap teacher on rough terrain."
     )
     stage.add_argument(
-        "--vision_ppo", action="store_true", help="Fine-tune a distilled GRU policy with recurrent PPO."
+        "--vision_ppo", action="store_true", help="Fine-tune a distilled GRU or RSSM policy with recurrent PPO."
     )
     parser.add_argument(
         "--retention_coef",
@@ -47,9 +47,9 @@ def configure_train(args, env_cfg, agent_cfg):
     elif not teacher and (not agent_cfg.resume or args.vision_ppo):
         raise ValueError("Pass --teacher_checkpoint with the path to the heightmap PPO checkpoint.")
     if args.vision_ppo:
-        if args.task not in (tasks.WF_GRU, tasks.MOE_GRU) or not agent_cfg.resume or args.distributed:
-            raise ValueError("--vision_ppo requires a single-device GRU run with --resume.")
-        if args.task == tasks.MOE_GRU:
+        if teacher or not agent_cfg.resume or args.distributed:
+            raise ValueError("--vision_ppo requires a single-device GRU or RSSM run with --resume.")
+        if args.task in (tasks.MOE_GRU, tasks.MOE_RSSM):
             from proof_parkour.tasks.locomotion.parkour.config.go2w_parkour.moe_agents import (
                 configure_moe_vision_ppo,
             )
