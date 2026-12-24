@@ -1,548 +1,252 @@
-<div align="center">
+# DPRL · 深度感知强化学习
 
-# WF-CTS-MOE
+[English](README.md) · **简体中文** · [视频演示（哔哩哔哩）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [PROOF 原项目](https://github.com/syw-robotics/proof-loco)
 
-[English](README.md) | [中文](README_cn.md)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-3.0-527A15?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
+[![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-面向 16 自由度轮足四足机器人的强化学习项目，基于 Isaac Lab 与 RSL-RL 构建。
+DPRL（Depth Perception Reinforcement Learning）用前视深度图和本体感知训练四轮足机器人的运动策略。平地上，策略需要让轮速跟上机身速度，减少滑移。驶向台阶或沟槽时，策略还要提前改变腿部姿态，为前后轮依次通过障碍留出空间。
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![IsaacLab](https://img.shields.io/badge/IsaacLab-2.3.2-green.svg)](https://isaac-sim.github.io/IsaacLab/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.7.0-red.svg?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![RSL-RL](https://img.shields.io/badge/RSL--RL-3.3.0-orange.svg)](https://github.com/leggedrobotics/rsl_rl)
-[![MuJoCo](https://img.shields.io/badge/MuJoCo-3.4.0-lightgrey.svg)](https://mujoco.org/)
+本分支以 **Unitree Go2W** 为参考平台，在 [PROOF](https://syw-robotics.github.io/proof-loco/) 的感知回退方法上加入腿轮分组控制、轮载荷估计和循环策略微调。教师能看到仿真高度图，学生只读延迟深度帧和本体历史。画面失效时，学生可以关闭视觉分支，继续依靠本体信息控制腿和轮。
 
-</div>
+仓库只提供仿真训练代码。Go2W 描述从宇树官方仓库单独获取，训练权重从头生成。演示视频中的机械结构、相机和控制配置可能与公开参考任务不同。
 
----
+## 训练路线
 
-<img width="1280" height="720" alt="terrain_park_solid_sage" src="https://github.com/user-attachments/assets/4aa41aaa-b510-483d-882e-fdecefd91cb1" />
-
-<img width="1920" height="540" alt="八地形画面检查" src="https://github.com/user-attachments/assets/fecdd3e2-8197-48c3-8b22-ea6be8135a51" />
-
-B站链接：https://www.bilibili.com/video/BV1T54362EpS/?vd_source=3e0503d2af778f71bc1d1405b8a87d65#reply322794845168
-
-
----
-
-**指标**：
-
-| 训练档 | 检查点 | 平地实际速度 | 高速直行侧偏 | 原地／刹停后漂移 | 24 cm 上楼 | 30° 上坡 |
-|---|---|---:|---:|---:|---:|---:|
-| 1 m/s | **`46000` 综合首选** | 0.96 m/s | **6 cm** | **5.5 / 4.1 cm** | **3/3** | **3/3** |
-| 1 m/s | `29000` 平地停车 | 0.96 m/s | **4 cm** | **2.0 / 0.7 cm** | 1/3 | 3/3 |
-| 1 m/s | `42000` 板上 Stair | 0.95 m/s | 11 cm | 33.1 / 17.9 cm | **3/3** | 3/3 |
-| 1 m/s | `49650` 板上 Slope | 0.98 m/s | 20 cm | 4.2 / 13.4 cm | 1/3 | 3/3 |
-| 1 m/s | `49850` 板上 Stop | 0.98 m/s | 13 cm | 6.7 / 3.3 cm | 0/3 | 3/3 |
-| 2 m/s | **`57000` 综合首选** | 2.08 m/s | 31 cm | **4.1 / 1.8 cm** | **3/3** | **3/3** |
-| 2 m/s | `56000` 平地直行 | **2.01 m/s** | **12 cm** | 15.3 / 8.1 cm | 1/3 | 3/3 |
-| 2 m/s | `65000` 爬阶 | 1.95 m/s | 58 cm | 33.5 / 15.5 cm | **3/3** | 3/3 |
-| 3 m/s | **`76000` 综合首选** | **3.09 m/s** | 42 cm | **3.4 / 1.7 cm** | 2/3 | **3/3** |
-| 3 m/s | `98800` 高速直行 | **3.10 m/s** | **15 cm** | 9.2 / 4.5 cm | 0/3 | 3/3 |
-| 3 m/s | `91000` 爬阶 | 2.94 m/s | 13 cm | 36.0 / 28.0 cm | **3/3** | **3/3** |
-| 3 m/s | `84000` 平地直行对照 | 2.90 m/s | **4 cm** | 4.8 / 5.1 cm | 3/3 | 3/3 |
-
-
-
-
----
-
-
-## 项目概述
-
-WF-CTS-MOE 用于训练 16 自由度的轮足四足机器人 **Legbot-WF**，使其能根据速度指令在崎岖地形上运动。训练算法为 **MoE-CTS**：在 Concurrent Teacher-Student（CTS）强化学习基础上引入 Mixture-of-Experts（混合专家），运行于 Isaac Lab 与定制版 RSL-RL 之上。
-
-机器人构成：
-
-- 12 个腿部关节（髋 / 大腿 / 小腿 × 4 条腿），采用位置控制。
-- 4 个主动轮（每条腿末端一个），采用速度控制。
-- 单帧策略观测为 57 维，带 4 帧历史（共 228 维），与 Legbot 部署控制器一致。
-- 每步输出 16 维动作，按每条腿「髋、大腿、小腿、轮」排列（腿位置偏移 + 轮速）。
-
-项目中同时保留了 Go2 任务作为参考环境，两个机器人共用同一套算法核心。
-
-## 项目意义
-
-CTS 将训练拆分为共享同一 Actor 与 Critic 的教师网络和学生网络：
-
-- 教师读取完整、特权化的观测，生成隐变量表示。
-- 学生只读取机载观测（含历史），并被训练为逼近教师的隐变量。
-
-实际部署时只使用学生路径，教师仅在训练阶段起到监督作用，不会运行在机器人上。
-
-MoE-CTS 把学生侧的普通 MLP 编码器替换为混合专家编码器。不同专家可以分别学习不同运动模式（支撑、摆动、轮式滚动、攀爬等），由门控网络进行选择；负载均衡损失避免专家退化为单一专家。
-
-## 算法原理
-
-### 符号定义
-
-| 符号 | 含义 |
-| --- | --- |
-| `o_priv` | 特权观测（critic 组） |
-| `o_on` | 含历史的机载观测（policy 组） |
-| `o_single` | 单帧机载观测 |
-| `f_theta` | 教师编码器：`o_priv -> z_t` |
-| `g_phi` | 学生 MoE 编码器：`o_on -> z_s` |
-| `pi` | 共享 Actor：`(z, o_single) -> a` |
-| `V` | 共享 Critic：`(z, o_priv) -> value` |
-| `rho` | 教师环境比例（0.75） |
-
-### 教师-学生拆分
-
-一次 rollout 的 `N` 个环境被划分为 `rho * N` 个教师环境与 `(1 - rho) * N` 个学生环境。两者共用同一 Actor 与 Critic，但隐变量计算方式不同：
-
-- 教师：`z_t = f_theta(o_priv)`
-- 学生：`z_s = g_phi(o_on)`
-
-### PPO 目标
-
-教师与学生样本统一使用带裁剪的 PPO 目标优化。
-
-替代损失：
-
-```math
-L^{CLIP}(\theta) = \mathbb{E}_t\left[\min\left(r_t(\theta)\hat{A}_t,\ \mathrm{clip}(r_t(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_t\right)\right]
+```mermaid
+flowchart LR
+    H[高度图预训练] --> T[跑酷教师]
+    T --> G[CNN + GRU 学生]
+    T --> R[CNN + RSSM 学生]
+    G --> P[可选视觉 PPO]
+    T -.->|价值网络与动作监督| P
 ```
 
-```math
-r_t(\theta) = \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{old}}(a_t \mid s_t)}
-```
-
-价值损失：
-
-```math
-L^{VF} = \mathbb{E}_t\left[(V_\theta(s_t) - R_t)^2\right]
-```
-
-PPO 总损失：
-
-```math
-L^{PPO} = L^{CLIP} + c_1 L^{VF} - c_2\, H[\pi_\theta]
-```
-
-优势函数使用广义优势估计（GAE）：
-
-```math
-\hat{A}_t = \sum_{l=0}^{\infty} (\gamma \lambda)^l \delta_{t+l}, \qquad
-\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)
-```
-
-学习率依据 `desired_kl = 0.01` 的自适应 KL 调度进行调整。
-
-### MoE 学生编码器
-
-学生编码器为混合专家层：
-
-```math
-z_s = \sum_{i=1}^{N} w_i(x)\, e_i(x), \qquad w(x) = \mathrm{softmax}(g(x))
-```
-
-其中 `g` 为门控网络，`e_i` 为各专家。默认配置使用 8 个专家。
-
-为使各专家保持均衡，门控权重被正则化到均匀分布：
-
-```math
-L^{LB} = \sum_{i=1}^{N} \left(\bar{w}_i - \frac{1}{N}\right)^2, \qquad \bar{w}_i = \mathbb{E}_x\left[w_i(x)\right]
-```
-
-学生编码器使用独立优化器与蒸馏损失训练：
-
-```math
-L^{student} = \left\| z_t - z_s \right\|_2^2 + \alpha\, L^{LB}
-```
-
-实现中 `alpha` 即 `load_balance_coef = 0.01`。
-
-### 默认超参数
-
-| 参数 | 取值 |
-| --- | --- |
-| `clip_param` | 0.2 |
-| `gamma` | 0.99 |
-| `lam` | 0.95 |
-| `value_loss_coef` | 1.0 |
-| `entropy_coef` | 0.01 |
-| `load_balance_coef` | 0.01 |
-| `num_learning_epochs` | 5 |
-| `num_mini_batches` | 4 |
-| `learning_rate` | 1e-3 |
-| `student_encoder_learning_rate` | 1e-3 |
-| `desired_kl` | 0.01 |
-| `max_grad_norm` | 1.0 |
-| `teacher_env_ratio` | 0.75 |
-| `expert_num` | 8 |
-| `latent_dim` | 32 |
-
-## 四轮足训练配置详表
-
-以下按 2026-10-04 核对的当前代码整理，适用于 `RobotLab-Legbot-Simplified-v0` 和默认任务 `RobotLab-Legbot-v0`，模型为 `resources/Legbot_wf/urdf/Legbot_wf.urdf`。`RobotLab-Legbot-Original-v0` 使用原始网格模型。命令行覆盖以具体运行的 `params/env.yaml`、`params/agent.yaml` 为准。
-
-### 算法结构与训练参数
-
-算法为 **PPO＋教师—学生联合训练＋MoE混合专家学生编码器**。教师根据特权信息学习隐变量；学生从本体观测历史估计隐变量，两者共用动作网络。部署使用学生分支。
-
-| 项目 | 当前配置 |
-| --- | --- |
-| 算法 / 训练器 / 策略 | `MoECTS` / `OnPolicyRunnerCTS` / `ActorCriticMoECTS` |
-| 教师编码器 | 输入295维特权观测，隐藏层 `[512,256]`，输出32维隐变量 |
-| 学生编码器 | 输入228维历史观测，8个专家，隐藏层配置 `[512,256,256]` |
-| 专家融合 | Softmax门控加权求和；隐变量做L2归一化 |
-| Actor | 32维隐变量＋57维当前观测＝89维输入；隐藏层 `[512,256,128]`；16维动作均值 |
-| Critic | 295维特权观测＋32维隐变量＝327维输入；隐藏层 `[512,256,128]`；1维状态价值 |
-| 激活函数 | ELU |
-| 教师 / 学生环境 | 75% / 25%；2048环境对应1536 / 512 |
-| PPO更新对象 | 教师编码器、共享Actor、Critic、动作标准差 |
-| 学生编码器更新 | 在学生环境状态上匹配教师隐变量；教师目标停止梯度，独立优化器 |
-| 学生损失 | 隐变量MSE＋0.01×平均专家门控权重相对均匀分布的MSE |
-| 训练 / 推理动作 | 训练为高斯采样，初始标准差1.0；推理使用学生动作均值 |
-| 默认并行环境数 | 2048 |
-| 每轮采样 | 每环境24步，共49152个样本 |
-| PPO更新epoch / mini-batch数 | 5 / 4 |
-| PPO裁剪 / 价值损失 | 裁剪系数0.2；价值系数1.0，启用价值裁剪 |
-| 折扣因子γ / GAE λ | 0.99 / 0.95 |
-| PPO / 学生编码器学习率 | 初始均为0.001；PPO按KL自适应，目标KL为0.01 |
-| 熵系数 / 梯度范数上限 | 0.01 / 1.0 |
-| 优化器 | Adam，β=`(0.9,0.999)`，weight decay=0 |
-| 仿真 / 控制周期 | 0.005秒（200 Hz）/ 0.02秒（50 Hz），decimation=4 |
-| 最大回合长度 | 25秒，即1250个控制步 |
-| 保存间隔 / 默认最大轮数 | 每50轮 / 300000轮；此前运行通过命令行指定100000轮 |
-
-### 奖励函数：16项
-
-每个控制步 `r_t = 0.02 × Σ(w_i × f_i)`。下表计算内容为乘权重和时间步长之前的原始项；`q₀`为默认关节位置，`a`为动作管理器中的动作。
-
-| 名称 | 计算内容 | 权重 | 作用 / 范围 |
-| --- | --- | --- | --- |
-| `track_lin_vel_xy_exp` | `exp(−水平速度误差平方和/0.25)` | +2.0 | 跟踪机身坐标系vx、vy指令 |
-| `track_ang_vel_z_exp` | `exp(−yaw角速度误差平方/0.25)` | +1.0 | 跟踪转向指令 |
-| `lin_vel_z_l2` | 机身坐标系z向速度平方 | −2→−1 | 抑制上下运动；前1500轮线性调整 |
-| `ang_vel_xy_l2` | roll、pitch角速度平方和 | −0.05 | 抑制机身晃动 |
-| `joint_acc_l2` | 全部16关节加速度平方和 | −1e−7 | 抑制关节加速度过大 |
-| `joint_power` | `Σabs(τ×q̇)` | −2e−5 | 全部16关节绝对机械功率之和 |
-| `joint_torques_l2` | 全部16关节力矩平方和 | −1e−4 | 抑制力矩过大 |
-| `base_height_l2` | `(离地高度−0.49)²` | −1→−10 | 保持机身高度；前5000轮线性调整 |
-| `action_rate_l2` | `Σ(aₜ−aₜ₋₁)²` | −0.01 | 抑制动作突变 |
-| `action_smoothness_l2` | `Σ(aₜ−2aₜ₋₁+aₜ₋₂)²` | −0.01 | 抑制动作二阶变化；回合步数大于2时生效 |
-| `undesired_contacts` | 接触力超过5 N的大腿、小腿刚体数量 | −1.0 | 使用接触力历史最大值 |
-| `joint_pos_limits` | 超出软关节限位的距离之和 | −2.0 | 仅12个腿关节，不含轮子 |
-| `hip_pos_penalty_l1` | 4个髋关节相对q₀的绝对偏差和 | −0.08 | 平地静止时最高2倍；采用实际关节反馈 |
-| `joint_pos_penalty_l1` | 8个大腿、小腿关节相对q₀的绝对偏差和 | −0.01 | 平地静止时最高2倍 |
-| `wheel_axis_alignment_l2` | 四轮轴的前向分量与世界竖直分量，扣除2°容差后平方并按0.2归一化 | −0.6 | 站立主约束、直行25%；横移/转向关闭，非平地减弱 |
-| `standing_joint_vel_l2` | 腿速度按1 rad/s、轮速按5 rad/s归一化后的平方均值之和 | −0.02 | 平地零指令时抑制关节抖动和空转 |
-
-- 离地高度由机身世界高度减去小范围扫描的平均地面高度计算。
-- 两个关节姿态偏差项采用 `stand_still_scale=2`；静止要求水平指令范数小于0.1 m/s且yaw指令小于0.1 rad/s，前向运动也参与判断。
-- 新站立约束用小扫描高度方差衰减（标准差尺度0.03 m），避免过度限制坡地/台阶；无效扫描关闭附加约束。
-- 轮轴项直接使用轮刚体姿态，轮旋转和左右轴正负不影响结果。
-- 大腿、小腿接触扣分；机身接触属于终止条件。
-- 当前未独立启用轮胎打滑、步态相位、抬脚高度或左右对称奖励。
-- `Episode return` 是回合总奖励；TensorBoard 的 `Episode_Reward/*` 是分项回合累计值除以最大回合时长25秒，统计口径不同。
-
-### 域随机化与初始状态随机化
-
-范围采用均匀采样。启动时随机化在环境初始化时分配，不会每回合重新抽样。
-
-| 项目 | 时机 | 范围 / 方式 | 对象 / 说明 |
-| --- | --- | --- | --- |
-| 机身质量 | 启动时 | 原质量加±1 kg | base；同步重新计算惯量 |
-| 其他刚体质量 | 启动时 | 原质量乘0.9～1.1 | 除base外刚体；同步更新惯量 |
-| 机身质心 | 启动时 | x、y、z各偏移±0.03 m | base |
-| 静摩擦系数 | 启动时 | 0～2 | 所有机器人碰撞刚体 |
-| 动摩擦系数 | 启动时 | 0～2，限制不大于静摩擦 | `make_consistent=True` |
-| 恢复系数 | 启动时 | 0～0.5 | 与摩擦共同使用64组材料桶 |
-| 初始关节位置 | 每次重置 | 默认角度乘0.9～1.1 | 默认角为0的关节仍为0 |
-| 初始关节速度 | 每次重置 | 0 | 当前没有初始关节速度扰动 |
-| Kp | 每次重置 | 标称值乘0.9～1.1 | 轮子Kp为0，随机化后仍为0 |
-| Kd | 每次重置 | 标称值乘0.9～1.1 | 全部关节 |
-| 电机零位偏差 | 每次重置 | ±0.035 rad | 12个腿关节的位置目标偏移 |
-| 初始水平位置 | 每次重置 | x、y各±0.5 m | 相对默认位置及环境原点 |
-| 初始高度 | 每次重置 | 0.53 m＋0～0.05 m | 另外叠加环境原点高度 |
-| 初始朝向 | 每次重置 | yaw±3.14 rad | roll、pitch没有随机角度扰动 |
-| 初始线速度 | 每次重置 | 三轴各±0.5 m/s | 机身根节点速度 |
-| 初始角速度 | 每次重置 | 三轴各±0.5 rad/s | 与初始姿态角不同 |
-| 水平推扰 | 每4秒 | 世界系vx、vy各增加±0.4 m/s | z速度增量为0 |
-| 角速度推扰 | 每4秒 | 世界系三轴角速度各增加±0.6 rad/s | 通过速度跳变实现 |
-| 观测噪声 | 生成学生观测时 | 见下表 | 特权观测不加噪声 |
-
-当前未启用随机动作延迟、通信丢包、独立电机强度随机化、重力随机化、独立惯量随机化。惯量仅随质量调整。本机 `push_by_setting_velocity` 实现向当前速度增加扰动。
-
-### 学生观测：57维×4帧＝228维
-
-处理顺序：原始值→噪声→裁剪→缩放→历史拼接。以下项目均在缩放前裁剪到 `[-100,100]`。
-
-| 观测项 | 单帧维度 | 含义 | 缩放 | 均匀噪声（缩放前） |
-| --- | --- | --- | --- | --- |
-| `base_ang_vel` | 3 | 机身坐标系角速度 | 0.25 | ±0.2 rad/s |
-| `projected_gravity` | 3 | 机身坐标系重力方向 | 1 | ±0.05 |
-| `velocity_commands` | 3 | vx、vy、yaw速度指令 | `(2,2,0.25)` | 无 |
-| `joint_pos` | 16 | 相对默认站姿的位置 | 1 | 腿关节±0.03 rad；轮子列最终清零 |
-| `joint_vel` | 16 | 相对默认速度的关节速度 | 0.05 | ±2 rad/s |
-| `actions` | 16 | 上一次动作 | 1 | 无 |
-| 合计 | 57 | 4帧历史 | 228维 | — |
-
-| 观测组 / 规则 | 实际含义 |
-| --- | --- |
-| `policy` | 228维历史，输入学生MoE编码器 |
-| `single_obs` | 57维，与policy历史最新帧一致，输入共享Actor |
-| 历史排列 | 每个观测项保存4帧后，再拼接各项；不是整帧连续堆叠 |
-| 轮子位置 | 保留4个位置维度，恒为0，包括清除这些列的噪声 |
-| 学生信息范围 | 不直接提供真实机身线速度、力矩、接触力或地形扫描 |
-
-### 特权观测：295维
-
-教师编码器与Critic使用，不加观测噪声，不做整组4帧堆叠。
-
-| 观测项 | 维度 | 缩放 | 说明 |
-| --- | --- | --- | --- |
-| 机身线速度 | 3 | 2.0 | 机身坐标系 |
-| 机身角速度 | 3 | 0.25 | 机身坐标系 |
-| 投影重力 | 3 | 1.0 | 重力方向 |
-| 速度指令 | 3 | 1.0 | 与学生指令缩放不同 |
-| 相对关节位置 | 16 | 1.0 | 轮子位置为0 |
-| 相对关节速度 | 16 | 0.05 | 全部关节 |
-| 上一次动作 | 16 | 1.0 | 电机顺序 |
-| 关节加速度 | 16 | 0.0001 | 全部关节 |
-| 实际施加力矩 | 16 | 0.01 | 全部关节 |
-| 轮端接触力 | 16 | 0.001 | 4轮×〔3帧力模长＋历史最大值〕 |
-| 地形高度扫描 | 187 | 2.5 | 范围1.6×1.0 m，网格0.1 m |
-| 总计 | 295 | — | 已与训练启动日志核对 |
-
-高度扫描缩放前裁剪到 `[-1,1]`，其余项缩放前裁剪到 `[-100,100]`。
-
-### 动作空间与执行器
-
-共16维连续动作，训练包装器先将网络动作裁剪到 `[-10,10]`。
-
-| 动作类别 | 维度 | 目标计算 | 控制方式 |
-| --- | --- | --- | --- |
-| hip髋关节 | 4 | `q目标 = 默认角度＋零位扰动＋0.25a` | 位置PD |
-| thigh大腿 | 4 | 同上 | 位置PD |
-| calf小腿 | 4 | 同上 | 位置PD |
-| foot轮子 | 4 | `ω目标 = clip(20a,−150,150)` rad/s | 速度伺服 |
-
-腿部动作项另有 `[-100,100]` rad的目标裁剪，这与URDF物理关节限位不同。
-
-| 动作下标（从0开始） | 对应关节 |
-| --- | --- |
-| 0～3 | 左前：hip、thigh、calf、foot |
-| 4～7 | 右前：hip、thigh、calf、foot |
-| 8～11 | 左后：hip、thigh、calf、foot |
-| 12～15 | 右后：hip、thigh、calf、foot |
-
-| 关节 | 标称Kp | 标称Kd | 力矩上限 | 仿真速度限制 |
-| --- | --- | --- | --- | --- |
-| hip | 100 | 2 | 120 N·m | 15 rad/s |
-| thigh | 100 | 2 | 120 N·m | 15 rad/s |
-| calf | 100 | 2 | 175.38 N·m | 10.26 rad/s |
-| foot | 0 | 1 | 28.68 N·m | 104.72 rad/s |
-
-轮速目标裁剪±150 rad/s与仿真速度限制104.72 rad/s是不同设置。
-
-| 默认站姿关节 | 左侧腿 | 右侧腿 |
+| 阶段 | 任务与选项 | 学习内容 |
 | --- | --- | --- |
-| hip | 0 | 0 |
-| thigh | −0.68 rad | +0.68 rad |
-| calf | +1.40 rad | −1.40 rad |
-| foot | 0 | 0 |
+| 教师预训练 | `DPRL-Heightmap-Parkour-PPO-Go2W` 加 `--pretrain_terrain` | 在坡面、台阶和离散障碍上学习速度跟踪、支撑和姿态控制 |
+| 教师跑酷 | 同一任务加 `--resume` | 恢复教师权重，在沟槽、高台和连续台阶上继续训练 |
+| 视觉蒸馏 | `DPRL-Vision-Parkour-GRU-Distill-Go2W` 或 `DPRL-Vision-Parkour-RSSM-Distill-Go2W` | 从同一个教师分别训练两种时序模型，估计地形特征和深度可靠性 |
+| 视觉微调，可选 | GRU 任务加 `--resume --vision_ppo` | 用环境回报修正学生动作，保留教师监督 |
 
-左右符号差异来自URDF关节轴方向。
+## 安装与模型准备
 
-### 终止条件：2项
+使用 Linux、Git、Bash 和 [uv](https://docs.astral.sh/uv/)。下列命令针对 Python 3.12 和 Isaac Lab 3.0 系列接口。并行训练建议使用支持 CUDA 的 NVIDIA GPU。先在独立工作目录安装依赖，避免与已有 Isaac Lab 环境混用。
 
-| 条件 | 判定 | 类型 | 结果 |
-| --- | --- | --- | --- |
-| `time_out` | 达到1250步，即25秒 | 时间截断 | 重置；算法处理超时价值补偿 |
-| `illegal_contact` | base净接触力模长在3帧历史中的最大值大于10 N | 失败终止 | 重置环境 |
-
-| 其他情况 | 当前处理 |
+| 依赖 | 用途 |
 | --- | --- |
-| 大腿、小腿接触 | 超过5 N扣分，不直接终止 |
-| 关节超限 | 软限位惩罚及物理限位 |
-| 机身倾角过大 | 没有独立倾角终止 |
-| 机身高度过低 | 高度惩罚，没有独立高度终止 |
-| 速度跟踪失败 | 跟踪奖励降低 |
-| 轮胎打滑 | 没有独立终止项 |
+| [Isaac Lab](https://github.com/isaac-sim/IsaacLab)、[Newton](https://github.com/newton-physics/newton)、[MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) | 并行物理仿真、关节驱动、接触与射线传感器 |
+| [LocoLab](https://github.com/syw-robotics/LocoLab)、[Gymnasium](https://github.com/Farama-Foundation/Gymnasium) | 任务注册、地形、指令、观测和训练入口 |
+| [Z-RL](https://github.com/syw-robotics/z_rl)、[PyTorch](https://pytorch.org/)、[TensorDict](https://github.com/pytorch/tensordict) | 策略、采样缓存和优化器。默认 Muon 配置需要 PyTorch 2.9 或更高版本 |
+| [assetx](https://github.com/syw-robotics/assetx)、[unitree_ros](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description) | 将外部 Go2W 描述和网格转换为本地仿真资产 |
 
-base判定使用净接触力，没有进一步区分接触对象。
+### 1. 安装仿真栈和两个训练包
 
-### 速度课程与地形
+```bash
+mkdir -p ~/dprl-work
+cd ~/dprl-work
+git clone --branch DPRL --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+git clone https://github.com/isaac-sim/IsaacLab.git
+git clone https://github.com/syw-robotics/LocoLab.git
+git clone https://github.com/syw-robotics/z_rl.git
+git -C IsaacLab checkout 5a9126d35450acb1887828b3c12bb92bf5827a0f
+git -C LocoLab checkout 6366ab74ff0714dff1211021906dc06a7ade3a6a
+git -C z_rl checkout c91193a4136fa17923cfc78b0f53b3f546fee01e
 
-| 训练轮数 | vx（m/s） | vy（m/s） | yaw角速度（rad/s） |
-| --- | --- | --- | --- |
-| 0～19999 | ±0.5 | ±0.5 | ±1.0 |
-| 20000～49999 | ±1.0 | ±1.0 | ±1.5 |
-| 50000～74999 | ±2.0 | ±1.0 | ±2.0 |
-| 75000及以后 | ±3.0 | ±1.0 | ±3.14 |
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+bash LocoLab/install.sh "$PWD/IsaacLab" "$PWD/z_rl"
+uv pip install -e Legbot_lab/source/proof_parkour -e Legbot_lab/source/z_rl_proof
+uv pip install 'mujoco-warp~=3.17.0' 'assetx @ git+https://github.com/syw-robotics/assetx.git@a5672d7273fc39e91674ba26a54d9df7c37f00fd'
+```
 
-不同地形还有进一步限速，以上是全局指令范围。零指令采样概率在前1500轮从0增至15%；其中仍有20%可能加入转向指令。
+这里固定了上游源码版本。LocoLab 的安装脚本会使用 Isaac Lab 自带的锁文件，并在当前虚拟环境中安装 Z-RL 和 LocoLab。最后一行指定配套的 MuJoCo Warp 和 assetx 版本。
 
-| 地形 | 配置比例 |
+### 2. 取得公开 Go2W 模型
+
+```bash
+cd ~/dprl-work
+git clone --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_ros.git
+git -C unitree_ros sparse-checkout set robots/go2w_description
+git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
+```
+
+每次新开终端，执行下面这组命令。保留 `go2w_description/dae/` 与 `urdf/` 的相对位置。首次构建场景时，assetx 会调用 uv 获取转换工具，并在外部模型目录生成 USD 缓存。该目录需要可写。
+
+```bash
+cd ~/dprl-work
+source .venv/bin/activate
+export GO2W_URDF="$PWD/unitree_ros/robots/go2w_description/urdf/go2w_description.urdf"
+test -f "$GO2W_URDF" && test -d "$(dirname "$GO2W_URDF")/../dae"
+cd Legbot_lab
+python scripts/list_envs.py
+```
+
+### 3. 检查一次训练更新
+
+`scripts/list_envs.py` 应列出上表的三个任务。下面的命令用四个 CPU 环境跑一次教师更新，同时检查模型转换、观测、奖励和权重保存。首次运行会编译 Warp 内核。
+
+```bash
+python scripts/z_rl/train.py --task DPRL-Heightmap-Parkour-PPO-Go2W \
+  --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
+  --pretrain_terrain --experiment_name go2w_smoke
+```
+
+## 开始训练
+
+以下命令从 `Legbot_lab` 根目录在同一个 Bash 会话中执行。示例使用 1024 个并行环境，可按显存调整 `--num_envs`。迭代次数用于说明各阶段如何衔接。
+
+### 1. 先训练高度图教师
+
+```bash
+train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
+teacher=DPRL-Heightmap-Parkour-PPO-Go2W
+gru=DPRL-Vision-Parkour-GRU-Distill-Go2W
+rssm=DPRL-Vision-Parkour-RSSM-Distill-Go2W
+
+"${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$teacher" --resume --max_iterations 8500
+```
+
+第二条训练命令取消预训练地形，沿用 `go2w_heightmap` 实验目录。`--max_iterations` 表示本次执行的更新次数。默认恢复最近一次运行。需要指定权重时，加上 `--load_run` 和 `--checkpoint`，分别传入运行子目录名和权重文件名。
+
+### 2. 用跑酷教师蒸馏视觉学生
+
+下例选取最近一次教师运行中编号最高的权重。若有多组实验，请将 `teacher_ckpt` 设为所选跑酷教师的完整文件路径。学生初始化时会复制教师的本体编码器、归一化统计量和动作头。
+
+```bash
+teacher_ckpt="$(find "$PWD/logs/z_rl/go2w_heightmap" -type f -name 'model_*.pt' | sort -V | tail -n 1)"
+printf '%s\n' "$teacher_ckpt"
+"${train[@]}" --task "$gru" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+```
+
+也可以从同一教师直接训练 RSSM 学生。它用确定性的后验均值更新记忆，和 GRU 使用相同的地形特征宽度、门控与损失函数。
+
+```bash
+"${train[@]}" --task "$rssm" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+```
+
+### 3. 用单张 GPU 微调 GRU 学生
+
+```bash
+"${train[@]}" --task "$gru" --resume --vision_ppo \
+  --teacher_checkpoint "$teacher_ckpt" --max_iterations 500
+```
+
+首次微调从 `go2w_vision_gru` 恢复学生，从教师权重读取价值网络。算法按环境分批，按时间顺序重放完整序列，并从采样起点恢复 GRU 隐状态和门状态。后续恢复微调时继续使用 `--vision_ppo`。每次运行的产物保存在 `logs/z_rl/<实验名>/<运行目录>/`，RSSM 使用单独的 `go2w_vision_rssm` 目录。
+
+## 算法与实现
+
+### 腿轮动作与滚动约束
+
+每个策略步输出 16 个动作。前 12 维依次为右前、左前、右后、左后（FR、FL、RR、RL）各腿的髋、大腿、小腿位置偏移。末 4 维按同样顺序驱动车轮。两组动作分别进入带延迟的位置和速度控制器。
+
+$$
+q^* = q_0 + s\odot a_{\mathrm{leg}},\qquad
+\omega^* = \operatorname{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max}).
+$$
+
+$s$ 对髋关节取 0.125，其余腿关节取 0.25。$r$ 为参考轮半径，$\omega_{\max}$ 从外部模型读取。单位轮动作对应 1 m/s 的轮缘线速度。左右镜像时交换同轴两侧，只有髋关节反号。轮角度会持续累积，因此本体观测使用轮速。
+
+[滚动奖励](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/rewards.py) 用轮心线速度和角速度近似接触点速度 $v_c=v+\omega\times(0,0,-r)$。平地上约束水平滑移、轮子离地和前后载荷偏差。轮下或前方高差增大时，约束权重下降，策略可以抬轮越障。课程按地形切换指令，在直行障碍区根据前进距离和横向偏移调整难度。
+
+### 高度图教师
+
+物理仿真频率为 200 Hz，控制频率为 50 Hz。每帧本体观测含角速度、重力投影、速度指令、腿关节位置、全部关节速度和上一动作，共 53 维。$p_t$ 表示归一化后的 10 帧历史，$x_t$ 是其中最新一帧，$H_t$ 是 $9\times18$ 高度图。
+
+$$
+u_t=E_p(p_t),\quad z_t=m_t\tanh E_h(H_t),\quad
+\bar a^T_t=f_T([u_t,x_t,z_t]).
+$$
+
+教师在指定地形上以 0.4 的概率整回合关闭地形特征，即 $m_t=0$。掩码乘在编码之后，可以把整个地形特征置零。动作头接收 $32+53+32=117$ 维输入。价值网络始终读取完整高度图和 88 维特权观测。
+
+[教师 PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) 使用广义优势估计（$\gamma=0.99$，$\lambda=0.95$）。策略项最大化以下裁剪目标。
+
+$$
+J_{\mathrm{clip}}=
+\mathbb{E}_t\left[\min\left(
+\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,0.8,1.2)\hat A_t
+\right)\right],\qquad
+\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}.
+$$
+
+本体特征的前 3 维估计机身线速度，接下来的 4 维估计各轮支撑载荷。直行且左右地形接近时，附加损失鼓励两侧腿协调运动，轮速仍可差速。熵项按 $H_{\mathrm{leg}}+0.5H_{\mathrm{wheel}}$ 计算。
+
+### 深度学生与感知回退
+
+[虚拟相机](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/camera.py) 以 20 Hz 生成 $48\times27$ 的深度图。裁边、模糊、归一化和噪声处理后，学生从历史缓冲区读取两帧，相隔两个相机周期，额外延迟为零或一帧。输入形状为 `[N, 2, 23, 44]`。
+
+训练时，`depth_corrupt` 与选中的最新帧对齐，**1 表示有效，0 表示失效**。它为教师和损失函数提供标签，学生只能从深度图与本体历史判断画面是否可信。
+
+CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，门控网络结合本体特征、方差和地形估计得到有效概率 $q_t$。门初始关闭，两个阈值之间保持上一步状态。
+
+$$
+g_t=\begin{cases}
+1 & q_t\ge 0.8,\\
+0 & q_t<0.5,\\
+g_{t-1} & \text{otherwise},
+\end{cases}
+\qquad a_t^S=f_S([u_t,x_t,g_t\mu_t]).
+$$
+
+例如，分数依次为 0.85、0.62、0.43、0.65 时，门依次为开、开、关、关。关门只屏蔽进入动作头的地形特征，时序模型仍在更新。
+
+### 蒸馏目标
+
+教师用深度有效标记作为 $m_t$，因此画面失效时，学生得到的是关闭地形分支后的教师动作和零地形目标。腿与轮分别计算动作均方误差，再按组平均，避免 12 个腿关节压低 4 个轮速目标的相对权重。
+
+$$
+\begin{aligned}
+L_{\mathrm{act}} &= \tfrac12\big(\operatorname{MSE}_{\mathrm{leg}}+\operatorname{MSE}_{\mathrm{wheel}}\big),\\
+L_{\mathrm{var}} &= \tfrac12\left\langle
+(z_t-\operatorname{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t
+\right\rangle,\\
+L_{\mathrm{distill}} &= 2\operatorname{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\operatorname{BCE}(q_t,m_t)
++2\,\mathbf{1}_{k\ge500}L_{\mathrm{act}}.
+\end{aligned}
+$$
+
+$\operatorname{sg}$ 表示停止梯度，尖括号表示对样本和特征取平均。$k$ 为已经完成的蒸馏更新数。
+
+前 500 次更新由教师控制机器人，学生学习地形特征、方差与门控。随后学生接管动作，动作头解冻，教师继续在学生访问的状态上提供监督。本体编码器和归一化统计量在蒸馏阶段保持冻结。
+
+### 蒸馏后的循环 PPO
+
+[视觉 PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) 在 GRU 的动作均值上加入探索噪声，用学生自己采集的轨迹更新策略。价值网络单独拟合回报。动作模仿项约束学生与教师的差异，其余辅助项维持地形、速度和支撑载荷估计。
+
+$$
+\begin{aligned}
+L_{\mathrm{vision}} &= -J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}\\
+&\quad+0.1 L_{\mathrm{vel}}+0.1 L_{\mathrm{load}}+0.05 L_{\mathrm{pair}} .
+\end{aligned}
+$$
+
+其中 $L_{\mathrm{recon}}$ 为蒸馏损失的前三项之和，$L_{\mathrm{pair}}$ 衡量左右腿的动作协调性。此阶段允许本体编码器继续学习，归一化统计量保持不变。
+
+## 代码导航与排查
+
+| 位置 | 修改内容 |
 | --- | --- |
-| 波浪 | 5% |
-| 上坡 | 10% |
-| 下坡 | 10% |
-| 粗糙坡地 | 5% |
-| 上台阶 | 25% |
-| 下台阶 | 10% |
-| 障碍物 | 20% |
-| 平地 | 15% |
-| 踏石、沟壑 | 0% |
+| [训练入口](scripts/z_rl/project_args.py) · [任务注册](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/__init__.py) | 阶段选项、任务 ID 和训练器映射 |
+| [Go2W 接口](source/proof_parkour/proof_parkour/assets/go2w.py) · [动作](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/actions.py) · [观测](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/observations.py) | 关节、轴向、动作缩放和历史顺序 |
+| [训练场景](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/scene.py) · [地形](source/proof_parkour/proof_parkour/utils/terrains/terrains_cfg.py) · [事件](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/events.py) | 地形生成、接触检测、动力学随机化和相机干扰 |
+| [训练参数](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) · [模型](source/z_rl_proof/proof_rl/models/) · [算法](source/z_rl_proof/proof_rl/algorithms/) | 教师、时序模型、蒸馏权重和视觉 PPO |
 
-地形分为10级，初始最大等级5，根据运动完成情况升降级。固定任务条件下的学生独立评测、动作延迟、轮胎打滑以及速度课程跳变对训练的影响，仍是后续评估重点。
+- **任务列表为空**时，检查当前 Python 环境和两个本地包的安装位置。模型在构建环境时才会加载。
+- **模型加载失败**时，检查 `GO2W_URDF`、相邻网格目录和仓库版本。普通 Go2 的足端关节无法提供四个轮速动作。
+- **显存不足**时，先减少并行环境数，再调小 `agents.py` 中的 `image_batch_size`。深度观测缓存默认放在主机内存中。
+- **恢复权重时报尺寸错误**时，核对任务、动作顺序、深度分辨率和记忆类型。GRU 与 RSSM 的循环状态结构不同。
 
-配置来源：[环境配置](source/robot_lab/robot_lab/tasks/legbot/env_cfg.py)、[算法配置](source/robot_lab/robot_lab/tasks/legbot/rsl_rl_cfg.py)、[算法实现](source/rsl_rl/rsl_rl/algorithms/moe_cts.py)、[通用奖励](source/robot_lab/robot_lab/tasks/go2/mdp/rewards.py)、[四轮足站立奖励](source/robot_lab/robot_lab/tasks/legbot/env/rewards.py)、[观测对齐](source/robot_lab/robot_lab/tasks/legbot/env/observations.py)、[执行器配置](source/robot_lab/robot_lab/assets/legbot.py)、[地形配置](source/robot_lab/robot_lab/tasks/go2/mdp/terrains.py)。
+## 致谢与许可
 
-## 项目结构
+感谢 Siyuan Wang、Dongjie Zhu、Jinxuan Lu、Wenjun Xu 和 Jiankun Wang 在 [PROOF 论文](https://arxiv.org/abs/2611.18305)与[开源实现](https://github.com/syw-robotics/proof-loco)中提出的感知回退方法。DPRL 沿用其高度图掩码教师、视觉蒸馏与感知失效回退设计。
 
-```text
-scripts/
-  rsl_rl/                 train.py、play.py、cli_args.py、rsl_rl_utils.py
-  tools/                  URDF/MJCF 转换与清理辅助脚本
-source/
-  rsl_rl/                 定制版 RSL-RL，包含 MoE-CTS
-  robot_lab/              robot_lab 扩展：Legbot 与 Go2 任务/资产
-deploy/
-  deploy_mujoco/          MuJoCo Sim2Sim 部署（Legbot 与 Go2）
-resources/
-  go2/                    Go2 模型与场景（公开 Unitree 资产）
-  Legbot_wf/                 Legbot-WF 模型与场景（本地私有资产，不纳入 Git）
-```
+> [PROOF: Perceptive Robustness via Out-of-Distribution Fallback for Legged Locomotion](https://syw-robotics.github.io/proof-loco/)
 
-MoE-CTS 核心代码位于：
+感谢 Isaac Lab、LocoLab、Z-RL、[rsl_rl](https://github.com/leggedrobotics/rsl_rl)、assetx 和宇树科技。相机观测与虚拟障碍的实现还参考了 [InstinctLab](https://github.com/project-instinct/InstinctLab)。
 
-- `source/rsl_rl/rsl_rl/algorithms/moe_cts.py`
-- `source/rsl_rl/rsl_rl/modules/actor_critic_moe_cts.py`
-- `source/rsl_rl/rsl_rl/networks/moe.py`
-- `source/rsl_rl/rsl_rl/runners/on_policy_runner_cts.py`
-- `source/rsl_rl/rsl_rl/storage/rollout_storage_cts.py`
-
-## 依赖库
-
-- Python 3.11
-- Isaac Lab `2.3.2.post1`
-- PyTorch `2.7.0`、torchvision `0.22.0`
-- RSL-RL `3.3.0`（定制版，从 `source/rsl_rl` 安装）
-- robot_lab `2.3.0`（定制版，从 `source/robot_lab` 安装）
-- tensordict、numpy、onnx、onnxscript、GitPython
-- MuJoCo 与 pygame（可选，用于 Sim2Sim）
-
-## 安装步骤
-
-1. 安装 Isaac Lab：
-
-```bash
-conda create -n wf_cts_moe python=3.11
-conda activate wf_cts_moe
-pip install --upgrade pip
-pip install isaaclab[isaacsim,all]==2.3.2.post1 --extra-index-url https://pypi.nvidia.com
-pip install -U torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cu128
-```
-
-2. 以可编辑模式安装定制版 RSL-RL 与 robot_lab：
-
-```bash
-python -m pip install -e source/robot_lab
-python -m pip install -e source/rsl_rl
-```
-
-3. 安装 MuJoCo（可选，用于 Sim2Sim）：
-
-```bash
-pip install mujoco pygame
-```
-
-## 运行步骤
-
-### 训练
-
-默认任务 `RobotLab-Legbot-v0` 和显式任务 `RobotLab-Legbot-Simplified-v0` 均读取 `resources/Legbot_wf/urdf/Legbot_wf.urdf`，默认 2048 环境。原始网格模型仅由 `RobotLab-Legbot-Original-v0` 加载，日志单独存放。右前轮统一为 `fr_foot_joint`。此前原始模型的短测试只验证了程序能运行，不能证明策略有效；2048 环境也曾出现 CUDA 700，减少环境数量并非已验证的根治方法。
-
-```bash
-python scripts/rsl_rl/train.py \
-  --task=RobotLab-Legbot-v0 \
-  --headless \
-  --num_envs 2048 \
-  --max_iterations 300000 \
-  --run_name v1
-```
-
-检查点保存在 `logs/rsl_rl/Legbot_wf_moe_cts/<run>/model_<iter>.pt`。
-
-### 播放与导出
-
-```bash
-python scripts/rsl_rl/play.py \
-  --task=RobotLab-Legbot-v0 \
-  --num_envs 1 \
-  --checkpoint=/绝对路径/model_xxx.pt
-```
-
-`play.py` 同时会把学生策略导出为 `<run>/exported/policy.pt` 与 `policy.onnx`。训练侧接口已与 `Legbot_deploy` 对齐；旧检查点必须按新配置重新训练，导出的模型还需经过仿真与受支撑实机验证。
-
-### MuJoCo Sim2Sim
-
-C1 的八地形场景、固定 22 cm 楼梯、分区配色和手柄控制见 [C1 MuJoCo Sim2Sim](deploy/deploy_mujoco/README_C1.md)。模型权重、policy 部署包和私有 C1 URDF/网格由本机提供。
-
-```bash
-# 仅校验模型与配置，不打开窗口
-python deploy/deploy_mujoco/deploy_legbot.py --validate
-
-# 在 MuJoCo 中运行导出的策略
-python deploy/deploy_mujoco/deploy_legbot.py \
-  --policy=/绝对路径/exported/policy.pt
-
-# 选择地形：mixed（默认）、flat、stairs、rough
-python deploy/deploy_mujoco/deploy_legbot.py \
-  --terrain=mixed \
-  --policy=/绝对路径/exported/policy.pt
-```
-
-追加 `--headless --duration 5` 可进行无渲染的短时冒烟测试。
-
-### Go2 参考任务
-
-```bash
-python scripts/rsl_rl/train.py --task=RobotLab-Go2-v0 --headless
-python scripts/rsl_rl/play.py --task=RobotLab-Go2-v0
-```
-
-## 配置说明
-
-任务配置位于两处：
-
-- 环境配置：`source/robot_lab/robot_lab/tasks/legbot/env_cfg.py`
-- 算法配置：`source/robot_lab/robot_lab/tasks/legbot/rsl_rl_cfg.py`
-
-任务在 `source/robot_lab/robot_lab/tasks/legbot/__init__.py` 中注册为 `RobotLab-Legbot-v0`。
-
-命令行可覆盖的参数包括：`--num_envs`、`--max_iterations`、`--run_name`、`--experiment_name`、`--checkpoint`、`--seed`、`--logger`。
-
-## 模型与权重说明
-
-Legbot-WF 模型为私有资产，本仓库**不包含**：
-
-- `resources/Legbot_wf/`（URDF、网格、场景）已通过 `.gitignore` 排除。
-- 训练检查点与导出策略（`.pt`、`.onnx`、`.pth`、`.ckpt`）均已排除。
-
-如需使用 Legbot 任务，请将你自己的机器人模型放到 `resources/Legbot_wf/` 后从零训练。Legbot 部署源码已纳入 Git，但虚拟环境、构建产物和策略权重均不纳入。`resources/go2/` 下的 Go2 模型为公开 Unitree 资产，已包含在仓库中。
-
-## 许可证
-
-本项目采用 Apache License 2.0，详见 [LICENSE](LICENSE)。
-
-仓库中包含了派生自开源项目的代码，其许可证保留在对应源文件与 `source/rsl_rl/licenses` 目录中。
-
-## 致谢
-
-本项目基于以下开源项目构建：
-
-- [Isaac Lab](https://github.com/isaac-sim/IsaacLab)
-- [RSL-RL](https://github.com/leggedrobotics/rsl_rl)
-- [robot_lab](https://github.com/fan-ziqi/robot_lab)
-- [MuJoCo](https://github.com/google-deepmind/mujoco)
-- [go2_rl_gym](https://github.com/wty-yy/go2_rl_gym)
-
-算法参考文献：
-
-- [CTS: Concurrent Teacher-Student Reinforcement Learning for Legged Locomotion](https://arxiv.org/abs/2405.10830)
+训练代码采用 [BSD-3-Clause](LICENSE) 许可，保留上游版权声明。外部依赖与机器人模型遵循各自的许可。

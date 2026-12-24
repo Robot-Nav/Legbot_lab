@@ -1,559 +1,252 @@
-<div align="center">
+# DPRL · Depth Perception Reinforcement Learning
 
-# WF-CTS-MOE
+**English** · [简体中文](README_cn.md) · [Video demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [Upstream PROOF](https://github.com/syw-robotics/proof-loco)
 
-[English](README.md) | [中文](README_cn.md)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
+[![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-3.0-527A15?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
+[![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
+[![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-Reinforcement learning for a 16-DOF wheel-foot quadruped, built on Isaac Lab and RSL-RL.
+DPRL trains a wheeled quadruped to drive and step using forward depth images and proprioception. On flat ground, the policy should match wheel speed to body motion and limit slip. Approaching a ledge, it needs to change leg posture early enough for the front and rear wheels to clear the edge in sequence.
 
-[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](https://opensource.org/licenses/Apache-2.0)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB.svg?logo=python&logoColor=white)](https://www.python.org/)
-[![IsaacLab](https://img.shields.io/badge/IsaacLab-2.3.2-green.svg)](https://isaac-sim.github.io/IsaacLab/)
-[![PyTorch](https://img.shields.io/badge/PyTorch-2.7.0-red.svg?logo=pytorch&logoColor=white)](https://pytorch.org/)
-[![RSL-RL](https://img.shields.io/badge/RSL--RL-3.3.0-orange.svg)](https://github.com/leggedrobotics/rsl_rl)
-[![MuJoCo](https://img.shields.io/badge/MuJoCo-3.4.0-lightgrey.svg)](https://mujoco.org/)
+This branch uses **Unitree Go2W** as the reference platform. It builds on [PROOF](https://syw-robotics.github.io/proof-loco/) with separate leg and wheel objectives, wheel load estimation and recurrent policy fine-tuning. A teacher sees a simulated heightmap. Its student receives only delayed depth frames and proprioceptive history. When the images become unreliable, the student can close the visual gate and keep controlling the legs and wheels from proprioception.
 
-</div>
+The repository contains simulation training code. Fetch the robot description separately from Unitree and train the policies from scratch. The robot, camera and control settings in the demo may differ from the Go2W example.
 
----
+## Training stages
 
-<img width="1280" height="720" alt="terrain_park_solid_sage" src="https://github.com/user-attachments/assets/4aa41aaa-b510-483d-882e-fdecefd91cb1" />
-
-<img width="1920" height="540" alt="八地形画面检查" src="https://github.com/user-attachments/assets/fecdd3e2-8197-48c3-8b22-ea6be8135a51" />
-
-
-
-
-
-B站链接：https://www.bilibili.com/video/BV1T54362EpS/?vd_source=3e0503d2af778f71bc1d1405b8a87d65#reply322794845168
-
----
-
-
-
-**Indicator**：
-
-| Training Speed Cap | Checkpoint | Measured Flat-Ground Speed | High-Speed Lateral Deviation | Drift at Standstill / After Braking | 24 cm Stair Ascent | 30° Uphill |
-|---|---|---:|---:|---:|---:|---:|
-| 1 m/s | **`46000` Best Overall** | 0.96 m/s | **6 cm** | **5.5 / 4.1 cm** | **3/3** | **3/3** |
-| 1 m/s | `29000` Flat-Ground Stopping | 0.96 m/s | **4 cm** | **2.0 / 0.7 cm** | 1/3 | 3/3 |
-| 1 m/s | `42000` Deployed Stair | 0.95 m/s | 11 cm | 33.1 / 17.9 cm | **3/3** | 3/3 |
-| 1 m/s | `49650` Deployed Slope | 0.98 m/s | 20 cm | 4.2 / 13.4 cm | 1/3 | 3/3 |
-| 1 m/s | `49850` Deployed Stop | 0.98 m/s | 13 cm | 6.7 / 3.3 cm | 0/3 | 3/3 |
-| 2 m/s | **`57000` Best Overall** | 2.08 m/s | 31 cm | **4.1 / 1.8 cm** | **3/3** | **3/3** |
-| 2 m/s | `56000` Flat-Ground Straight-Line Driving | **2.01 m/s** | **12 cm** | 15.3 / 8.1 cm | 1/3 | 3/3 |
-| 2 m/s | `65000` Stair Climbing | 1.95 m/s | 58 cm | 33.5 / 15.5 cm | **3/3** | 3/3 |
-| 3 m/s | **`76000` Best Overall** | **3.09 m/s** | 42 cm | **3.4 / 1.7 cm** | 2/3 | **3/3** |
-| 3 m/s | `98800` High-Speed Straight-Line Driving | **3.10 m/s** | **15 cm** | 9.2 / 4.5 cm | 0/3 | 3/3 |
-| 3 m/s | `91000` Stair Climbing | 2.94 m/s | 13 cm | 36.0 / 28.0 cm | **3/3** | **3/3** |
-| 3 m/s | `84000` Flat-Ground Straight-Line Reference | 2.90 m/s | **4 cm** | 4.8 / 5.1 cm | 3/3 | 3/3 |
-
-
-
-
-===
-
-
-
-## Overview
-
-WF-CTS-MOE trains a 16-DOF wheel-foot quadruped, **Legbot-WF**, to move over rough terrain with velocity commands. The learner is **MoE-CTS**: a Mixture-of-Experts version of Concurrent Teacher-Student (CTS) reinforcement learning, running on top of Isaac Lab and a modified RSL-RL.
-
-The robot has:
-
-- 12 leg joints (hip / thigh / calf × 4 legs), controlled by position.
-- 4 active wheels (one per foot), controlled by velocity.
-- A single-frame policy observation of 57 values with a 4-frame history (228 inputs), matching the Legbot controller.
-- 16 actions per step in hip, thigh, calf, wheel order for each leg (leg position offsets and wheel velocities).
-
-A Go2 task is also included as a reference environment. The core algorithm is shared between the two robots.
-
-<img width="600" height="700" alt="image" src="https://github.com/user-attachments/assets/f55089da-ed65-4068-8361-ec317baf5b2e" />
-
-
-
-
-## Why MoE-CTS
-
-CTS splits training into a teacher and a student that share the same actor and critic:
-
-- The teacher reads a complete, privileged observation and produces a latent representation.
-- The student reads only onboard observation (with history) and is trained to reproduce the teacher latent.
-
-At deployment time only the student path is used. The teacher never runs on the robot; it only supervises during training.
-
-MoE-CTS replaces the student's plain MLP encoder with a Mixture-of-Experts encoder. Different experts can specialize in different locomotion modes (stance, swing, rolling on wheels, climbing), and a gating network selects among them. A load-balancing loss keeps the experts from collapsing to a single specialist.
-
-## Algorithm
-
-### Notation
-
-| Symbol | Meaning |
-| --- | --- |
-| `o_priv` | privileged observation (critic group) |
-| `o_on` | onboard observation with history (policy group) |
-| `o_single` | single-frame onboard observation |
-| `f_theta` | teacher encoder: `o_priv -> z_t` |
-| `g_phi` | student MoE encoder: `o_on -> z_s` |
-| `pi` | shared actor: `(z, o_single) -> a` |
-| `V` | shared critic: `(z, o_priv) -> value` |
-| `rho` | teacher environment ratio (0.75) |
-
-### Teacher-student split
-
-A rollout of `N` environments is divided into `rho * N` teacher environments and `(1 - rho) * N` student environments. Both sets use the same actor and critic, but compute the latent differently:
-
-- teacher: `z_t = f_theta(o_priv)`
-- student: `z_s = g_phi(o_on)`
-
-### PPO objective
-
-Both teacher and student samples are optimized with a clipped PPO objective.
-
-Surrogate loss:
-
-```math
-L^{CLIP}(\theta) = \mathbb{E}_t\left[\min\left(r_t(\theta)\hat{A}_t,\ \mathrm{clip}(r_t(\theta), 1-\epsilon, 1+\epsilon)\hat{A}_t\right)\right]
+```mermaid
+flowchart LR
+    H[Heightmap PPO] --> T[Parkour teacher]
+    T --> G[CNN + GRU]
+    T --> R[CNN + RSSM]
+    G --> P[Optional vision PPO]
+    T -.->|Critic and action targets| P
 ```
 
-```math
-r_t(\theta) = \frac{\pi_\theta(a_t \mid s_t)}{\pi_{\theta_{old}}(a_t \mid s_t)}
-```
-
-Value loss:
-
-```math
-L^{VF} = \mathbb{E}_t\left[(V_\theta(s_t) - R_t)^2\right]
-```
-
-Total PPO loss:
-
-```math
-L^{PPO} = L^{CLIP} + c_1 L^{VF} - c_2\, H[\pi_\theta]
-```
-
-Advantages are computed with Generalized Advantage Estimation (GAE):
-
-```math
-\hat{A}_t = \sum_{l=0}^{\infty} (\gamma \lambda)^l \delta_{t+l}, \qquad
-\delta_t = r_t + \gamma V(s_{t+1}) - V(s_t)
-```
-
-The learning rate follows an adaptive KL schedule around `desired_kl = 0.01`.
-
-### MoE student encoder
-
-The student encoder is a Mixture-of-Experts layer:
-
-```math
-z_s = \sum_{i=1}^{N} w_i(x)\, e_i(x), \qquad w(x) = \mathrm{softmax}(g(x))
-```
-
-`g` is the gating network and `e_i` are the experts. The default configuration uses 8 experts.
-
-To keep the experts balanced, the gating weights are regularized toward a uniform distribution:
-
-```math
-L^{LB} = \sum_{i=1}^{N} \left(\bar{w}_i - \frac{1}{N}\right)^2, \qquad \bar{w}_i = \mathbb{E}_x\left[w_i(x)\right]
-```
-
-The student encoder is trained with a separate optimizer and a distillation loss:
-
-```math
-L^{student} = \left\| z_t - z_s \right\|_2^2 + \alpha\, L^{LB}
-```
-
-In the implementation, `alpha` is `load_balance_coef = 0.01`.
-
-### Default hyperparameters
-
-| Parameter | Value |
-| --- | --- |
-| `clip_param` | 0.2 |
-| `gamma` | 0.99 |
-| `lam` | 0.95 |
-| `value_loss_coef` | 1.0 |
-| `entropy_coef` | 0.01 |
-| `load_balance_coef` | 0.01 |
-| `num_learning_epochs` | 5 |
-| `num_mini_batches` | 4 |
-| `learning_rate` | 1e-3 |
-| `student_encoder_learning_rate` | 1e-3 |
-| `desired_kl` | 0.01 |
-| `max_grad_norm` | 1.0 |
-| `teacher_env_ratio` | 0.75 |
-| `expert_num` | 8 |
-| `latent_dim` | 32 |
-
-## Wheel-foot training configuration tables
-
-This section documents the code reviewed on 2026-10-04 for `RobotLab-Legbot-Simplified-v0` and the default `RobotLab-Legbot-v0`, using `resources/Legbot_wf/urdf/Legbot_wf.urdf`. `RobotLab-Legbot-Original-v0` uses the original mesh model. For command-line overrides, consult the run's `params/env.yaml` and `params/agent.yaml`.
-
-### Algorithm and training parameters
-
-The algorithm combines **PPO, concurrent teacher-student training, and a student MoE encoder**. The teacher learns a latent from privileged information; the student estimates it from onboard observation history. Both share the actor. Deployment uses the student branch.
-
-| Item | Configuration |
-| --- | --- |
-| Algorithm / runner / policy | `MoECTS` / `OnPolicyRunnerCTS` / `ActorCriticMoECTS` |
-| Teacher encoder | 295 privileged inputs; hidden layers `[512,256]`; 32 latent outputs |
-| Student encoder | 228 history inputs; 8 experts; configured hidden dimensions `[512,256,256]` |
-| Expert combination | Softmax gating and weighted sum; L2-normalized latent |
-| Actor | 32 latent + 57 current observations = 89 inputs; hidden layers `[512,256,128]`; 16 action means |
-| Critic | 295 privileged observations + 32 latent = 327 inputs; hidden layers `[512,256,128]`; one state value |
-| Activation | ELU |
-| Teacher / student environments | 75% / 25%; 1536 / 512 at 2048 environments |
-| PPO updates | Teacher encoder, shared actor, critic, action standard deviation |
-| Student encoder updates | Match teacher latents on student-environment states; detached teacher targets and separate optimizer |
-| Student loss | Latent MSE + 0.01 × MSE between mean expert gating weights and uniform usage |
-| Training / inference actions | Gaussian samples during training, initial standard deviation 1.0; student action means at inference |
-| Default environment count | 2048 |
-| Rollout per iteration | 24 steps per environment; 49152 samples |
-| PPO epochs / mini-batches | 5 / 4 |
-| PPO clipping / value loss | Clip parameter 0.2; value coefficient 1.0; clipped value loss enabled |
-| Discount γ / GAE λ | 0.99 / 0.95 |
-| PPO / student encoder learning rates | Both initially 0.001; PPO adapts to KL with target 0.01 |
-| Entropy coefficient / gradient norm limit | 0.01 / 1.0 |
-| Optimizer | Adam, β=`(0.9,0.999)`, weight decay=0 |
-| Physics / control periods | 0.005 s (200 Hz) / 0.02 s (50 Hz), decimation=4 |
-| Maximum episode duration | 25 s, or 1250 control steps |
-| Save interval / default training limit | Every 50 iterations / 300000 iterations; the earlier run overrides the limit to 100000 |
-
-### Reward terms: 16
-
-Each control step receives `r_t = 0.02 × Σ(w_i × f_i)`. The expressions below are evaluated before multiplying by the weight and time step. `q₀` denotes the default joint pose; `a` denotes the action manager's action.
-
-| Name | Quantity | Weight | Purpose / scope |
-| --- | --- | --- | --- |
-| `track_lin_vel_xy_exp` | `exp(−squared horizontal velocity error/0.25)` | +2.0 | Track body-frame vx and vy commands |
-| `track_ang_vel_z_exp` | `exp(−squared yaw-rate error/0.25)` | +1.0 | Track yaw-rate command |
-| `lin_vel_z_l2` | Squared body-frame vertical velocity | −2→−1 | Suppress vertical motion; linear schedule over the first 1500 iterations |
-| `ang_vel_xy_l2` | Sum of squared roll and pitch rates | −0.05 | Suppress body oscillation |
-| `joint_acc_l2` | Sum of squared accelerations of all 16 joints | −1e−7 | Penalize large joint accelerations |
-| `joint_power` | `Σabs(τ×q̇)` | −2e−5 | Absolute mechanical power across all 16 joints |
-| `joint_torques_l2` | Sum of squared torques of all 16 joints | −1e−4 | Penalize large torques |
-| `base_height_l2` | `(height above ground−0.49)²` | −1→−10 | Maintain body height; linear schedule over the first 5000 iterations |
-| `action_rate_l2` | `Σ(aₜ−aₜ₋₁)²` | −0.01 | Penalize action changes |
-| `action_smoothness_l2` | `Σ(aₜ−2aₜ₋₁+aₜ₋₂)²` | −0.01 | Penalize second differences; active when episode step count exceeds 2 |
-| `undesired_contacts` | Number of thigh/calf bodies with contact force above 5 N | −1.0 | Uses the maximum over contact history |
-| `joint_pos_limits` | Sum of distances beyond soft position limits | −2.0 | Only the 12 leg joints; excludes wheels |
-| `hip_pos_penalty_l1` | Sum of measured absolute deviations from q₀ for 4 hip joints | −0.08 | Up to 2x during quiet standing on flat ground |
-| `joint_pos_penalty_l1` | Sum of measured deviations from q₀ for 8 thigh/calf joints | −0.01 | Up to 2x during quiet standing on flat ground |
-| `wheel_axis_alignment_l2` | Squared axle forward/vertical components beyond a 2-degree dead zone, normalized by 0.2 | −0.6 | Standing; 25% during straight motion; off for lateral/yaw commands; terrain gated |
-| `standing_joint_vel_l2` | Mean squared leg/wheel speeds normalized by 1/5 rad/s | −0.02 | Suppress unnecessary joint motion and wheel spin at rest |
-
-- Height above ground is base world height minus mean ground height from the small scanner.
-- Both pose-deviation terms use `stand_still_scale=2`. Standing requires horizontal command norm below 0.1 m/s and yaw command below 0.1 rad/s, including forward motion in detection.
-- Auxiliary stance costs fade with local height variation (0.03 m standard-deviation scale); invalid scans disable those costs.
-- The axle cost uses wheel body orientations and is invariant to wheel spin and left/right axle signs.
-- Thigh/calf contacts incur penalties; base contacts can terminate the episode.
-- No separate wheel-slip, gait-phase, foot-clearance, or bilateral-symmetry reward is enabled.
-- `Episode return` is total episode reward. TensorBoard `Episode_Reward/*` divides each accumulated episode term by the maximum episode duration of 25 s; these are different statistics.
-
-### Domain and initial-state randomization
-
-Ranges use uniform sampling. Startup randomization is assigned during environment initialization and is not resampled every episode.
-
-| Item | Timing | Range / operation | Scope / notes |
-| --- | --- | --- | --- |
-| Base mass | Startup | Add ±1 kg to nominal mass | Base; recompute inertia |
-| Other body masses | Startup | Multiply nominal masses by 0.9–1.1 | Non-base bodies; recompute inertia |
-| Base center of mass | Startup | Offset each of x, y, z by ±0.03 m | Base |
-| Static friction | Startup | 0–2 | All robot collision bodies |
-| Dynamic friction | Startup | 0–2, constrained not to exceed static friction | `make_consistent=True` |
-| Restitution | Startup | 0–0.5 | 64 material buckets shared with friction sampling |
-| Initial joint positions | Reset | Multiply default angles by 0.9–1.1 | Zero default angles remain zero |
-| Initial joint velocities | Reset | 0 | No initial joint-velocity perturbation |
-| Kp | Reset | Multiply nominal gains by 0.9–1.1 | Wheel Kp remains zero |
-| Kd | Reset | Multiply nominal gains by 0.9–1.1 | All joints |
-| Motor zero offsets | Reset | ±0.035 rad | Position-target offsets for the 12 leg joints |
-| Initial horizontal position | Reset | x and y each ±0.5 m | Relative to default position and environment origin |
-| Initial height | Reset | 0.53 m + 0–0.05 m | Also add environment-origin height |
-| Initial orientation | Reset | Yaw ±3.14 rad | No random roll/pitch angle offsets |
-| Initial linear velocity | Reset | Each axis ±0.5 m/s | Root velocity |
-| Initial angular velocity | Reset | Each axis ±0.5 rad/s | Distinct from initial orientation |
-| Horizontal pushes | Every 4 s | Add ±0.4 m/s to world-frame vx and vy | Zero z-velocity increment |
-| Angular pushes | Every 4 s | Add ±0.6 rad/s on each world-frame angular axis | Implemented as a velocity jump |
-| Observation noise | When student observations are generated | See observation table | No privileged-observation noise |
-
-Random action delay, packet loss, independent motor-strength randomization, gravity randomization, and independent inertia randomization are not enabled. Inertia follows mass changes. The locally used `push_by_setting_velocity` implementation adds perturbations to current velocity.
-
-### Student observations: 57 values × 4 frames = 228
-
-Processing order: raw values → noise → clipping → scaling → history concatenation. All terms below are clipped to `[-100,100]` before scaling.
-
-| Term | Single-frame size | Meaning | Scale | Uniform noise before scaling |
-| --- | --- | --- | --- | --- |
-| `base_ang_vel` | 3 | Body-frame angular velocity | 0.25 | ±0.2 rad/s |
-| `projected_gravity` | 3 | Gravity direction in body frame | 1 | ±0.05 |
-| `velocity_commands` | 3 | vx, vy, yaw-rate commands | `(2,2,0.25)` | None |
-| `joint_pos` | 16 | Positions relative to default pose | 1 | Leg joints ±0.03 rad; wheel columns are zeroed afterward |
-| `joint_vel` | 16 | Velocities relative to default velocities | 0.05 | ±2 rad/s |
-| `actions` | 16 | Previous action | 1 | None |
-| Total | 57 | Four history frames | 228 inputs | — |
-
-| Group / rule | Meaning |
-| --- | --- |
-| `policy` | 228 history values consumed by the student MoE encoder |
-| `single_obs` | 57 values matching the newest policy-history frame, consumed by the shared actor |
-| History layout | Four frames per observation term, then concatenate terms; not a simple sequence of full frames |
-| Wheel positions | Four columns are retained but held at zero, including removal of their noise |
-| Student information | No direct true base linear velocity, torque, contact-force, or terrain-scan inputs |
-
-### Privileged observations: 295 values
-
-Used by the teacher encoder and critic, without observation noise or four-frame stacking of the whole group.
-
-| Term | Size | Scale | Notes |
-| --- | --- | --- | --- |
-| Base linear velocity | 3 | 2.0 | Body frame |
-| Base angular velocity | 3 | 0.25 | Body frame |
-| Projected gravity | 3 | 1.0 | Gravity direction |
-| Velocity commands | 3 | 1.0 | Different scale from student commands |
-| Relative joint positions | 16 | 1.0 | Wheel positions zeroed |
-| Relative joint velocities | 16 | 0.05 | All joints |
-| Previous action | 16 | 1.0 | Motor order |
-| Joint accelerations | 16 | 0.0001 | All joints |
-| Applied torques | 16 | 0.01 | All joints |
-| Wheel contact forces | 16 | 0.001 | 4 wheels × (3 force-magnitude history frames + historical maximum) |
-| Terrain height scan | 187 | 2.5 | 1.6×1.0 m area, 0.1 m grid |
-| Total | 295 | — | Cross-checked against the training startup log |
-
-Height scans are clipped to `[-1,1]` before scaling; other terms are clipped to `[-100,100]` before scaling.
-
-### Actions and actuators
-
-There are 16 continuous actions. The training wrapper first clips network actions to `[-10,10]`.
-
-| Action type | Size | Target | Control |
-| --- | --- | --- | --- |
-| Hip | 4 | `q_target = default_angle + zero_offset + 0.25a` | Position PD |
-| Thigh | 4 | Same as above | Position PD |
-| Calf | 4 | Same as above | Position PD |
-| Foot/wheel | 4 | `ω_target = clip(20a,−150,150)` rad/s | Velocity servo |
-
-Leg action terms additionally clip position targets to `[-100,100]` rad. This is distinct from the physical URDF joint limits.
-
-| Action indices (zero-based) | Joint order |
-| --- | --- |
-| 0–3 | Front left: hip, thigh, calf, foot |
-| 4–7 | Front right: hip, thigh, calf, foot |
-| 8–11 | Rear left: hip, thigh, calf, foot |
-| 12–15 | Rear right: hip, thigh, calf, foot |
-
-| Joint | Nominal Kp | Nominal Kd | Torque limit | Simulation velocity limit |
-| --- | --- | --- | --- | --- |
-| Hip | 100 | 2 | 120 N·m | 15 rad/s |
-| Thigh | 100 | 2 | 120 N·m | 15 rad/s |
-| Calf | 100 | 2 | 175.38 N·m | 10.26 rad/s |
-| Foot/wheel | 0 | 1 | 28.68 N·m | 104.72 rad/s |
-
-The ±150 rad/s wheel target clip and the 104.72 rad/s simulation velocity limit are different settings.
-
-| Default pose joint | Left legs | Right legs |
+| Stage | Task and options | What the policy learns |
 | --- | --- | --- |
-| Hip | 0 | 0 |
-| Thigh | −0.68 rad | +0.68 rad |
-| Calf | +1.40 rad | −1.40 rad |
-| Foot | 0 | 0 |
+| Teacher warm-up | `DPRL-Heightmap-Parkour-PPO-Go2W` with `--pretrain_terrain` | Track velocity and maintain support on slopes, stairs and scattered obstacles |
+| Parkour teacher | Same task with `--resume` | Continue on gaps, raised platforms and stair flights |
+| Depth distillation | `DPRL-Vision-Parkour-GRU-Distill-Go2W` or `DPRL-Vision-Parkour-RSSM-Distill-Go2W` | Estimate terrain features and depth reliability. Each student can start from the same teacher |
+| Optional vision fine-tuning | GRU task with `--resume --vision_ppo` | Improve the student's actions using environment rewards while retaining teacher supervision |
 
-Left/right signs follow the URDF joint-axis directions.
+## Installation and robot model
 
-### Termination conditions: 2
+Use Linux, Git, Bash and [uv](https://docs.astral.sh/uv/). The commands below target Python 3.12 and the Isaac Lab 3.0 APIs. For parallel training, use a CUDA-capable NVIDIA GPU. Start in a separate workspace to keep this stack isolated from other Isaac Lab installations.
 
-| Condition | Criterion | Type | Result |
-| --- | --- | --- | --- |
-| `time_out` | 1250 steps, or 25 s | Time truncation | Reset; learner handles timeout value bootstrapping |
-| `illegal_contact` | Base net-contact-force magnitude exceeds 10 N in the three-frame history | Failure termination | Reset environment |
-
-| Other condition | Current handling |
+| Dependency | Role |
 | --- | --- |
-| Thigh/calf contact | Penalty above 5 N; no direct termination |
-| Joint limits | Soft-limit penalty and physical limits |
-| Excessive tilt | No separate orientation termination |
-| Low base height | Height penalty; no separate height termination |
-| Poor velocity tracking | Lower tracking reward |
-| Wheel slip | No separate termination |
+| [Isaac Lab](https://github.com/isaac-sim/IsaacLab), [Newton](https://github.com/newton-physics/newton), [MuJoCo Warp](https://github.com/google-deepmind/mujoco_warp) | Parallel physics, joint drives, contact sensors and ray casting |
+| [LocoLab](https://github.com/syw-robotics/LocoLab), [Gymnasium](https://github.com/Farama-Foundation/Gymnasium) | Task registration, terrain, commands, observations and training entry point |
+| [Z-RL](https://github.com/syw-robotics/z_rl), [PyTorch](https://pytorch.org/), [TensorDict](https://github.com/pytorch/tensordict) | Policies, rollout storage and optimizers. The default Muon configuration requires PyTorch 2.9 or newer |
+| [assetx](https://github.com/syw-robotics/assetx), [unitree_ros](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description) | Convert the external Go2W description and meshes into local simulation assets |
 
-Base contact detection uses net force without distinguishing the contacting object.
+### 1. Install the simulator and both training packages
 
-### Command curriculum and terrain
+```bash
+mkdir -p ~/dprl-work
+cd ~/dprl-work
+git clone --branch DPRL --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+git clone https://github.com/isaac-sim/IsaacLab.git
+git clone https://github.com/syw-robotics/LocoLab.git
+git clone https://github.com/syw-robotics/z_rl.git
+git -C IsaacLab checkout 5a9126d35450acb1887828b3c12bb92bf5827a0f
+git -C LocoLab checkout 6366ab74ff0714dff1211021906dc06a7ade3a6a
+git -C z_rl checkout c91193a4136fa17923cfc78b0f53b3f546fee01e
 
-| Training iterations | vx (m/s) | vy (m/s) | Yaw rate (rad/s) |
-| --- | --- | --- | --- |
-| 0–19999 | ±0.5 | ±0.5 | ±1.0 |
-| 20000–49999 | ±1.0 | ±1.0 | ±1.5 |
-| 50000–74999 | ±2.0 | ±1.0 | ±2.0 |
-| 75000 onward | ±3.0 | ±1.0 | ±3.14 |
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+bash LocoLab/install.sh "$PWD/IsaacLab" "$PWD/z_rl"
+uv pip install -e Legbot_lab/source/proof_parkour -e Legbot_lab/source/z_rl_proof
+uv pip install 'mujoco-warp~=3.17.0' 'assetx @ git+https://github.com/syw-robotics/assetx.git@a5672d7273fc39e91674ba26a54d9df7c37f00fd'
+```
 
-These are global command ranges; individual terrains impose additional limits. Zero-command sampling ramps from 0 to 15% over the first 1500 iterations; 20% of those samples may still receive a yaw command.
+The commands select specific upstream source revisions. LocoLab's installer uses the Isaac Lab lockfile and installs Z-RL and LocoLab into the active environment. The final command selects the corresponding MuJoCo Warp and assetx versions.
 
-| Terrain | Configured proportion |
+### 2. Fetch the public Go2W model
+
+```bash
+cd ~/dprl-work
+git clone --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_ros.git
+git -C unitree_ros sparse-checkout set robots/go2w_description
+git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
+```
+
+Run the following block in each new shell. Keep `go2w_description/dae/` beside `urdf/`. On first scene creation, assetx invokes uv to fetch conversion tools and caches USD files alongside the external model. The directory must be writable.
+
+```bash
+cd ~/dprl-work
+source .venv/bin/activate
+export GO2W_URDF="$PWD/unitree_ros/robots/go2w_description/urdf/go2w_description.urdf"
+test -f "$GO2W_URDF" && test -d "$(dirname "$GO2W_URDF")/../dae"
+cd Legbot_lab
+python scripts/list_envs.py
+```
+
+### 3. Check one training update
+
+`scripts/list_envs.py` should list all three tasks above. This small CPU run exercises asset conversion, observations, rewards, a teacher update and checkpoint saving. Warp compiles kernels on first use.
+
+```bash
+python scripts/z_rl/train.py --task DPRL-Heightmap-Parkour-PPO-Go2W \
+  --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
+  --pretrain_terrain --experiment_name go2w_smoke
+```
+
+## Train
+
+Run the following commands from the `Legbot_lab` root in the same Bash session. The examples use 1,024 environments. Adjust `--num_envs` for available memory. The iteration counts illustrate how the stages fit together.
+
+### 1. Train a heightmap teacher
+
+```bash
+train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
+teacher=DPRL-Heightmap-Parkour-PPO-Go2W
+gru=DPRL-Vision-Parkour-GRU-Distill-Go2W
+rssm=DPRL-Vision-Parkour-RSSM-Distill-Go2W
+
+"${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$teacher" --resume --max_iterations 8500
+```
+
+The second training command switches to parkour terrain and resumes from `go2w_heightmap`. Each invocation runs the number of updates given by `--max_iterations`. By default, the runner resumes the latest run. To choose one explicitly, pass the run directory name to `--load_run` and the checkpoint filename to `--checkpoint`.
+
+### 2. Distill a depth student
+
+The example selects the highest numbered checkpoint from the most recent teacher run. If you have several experiments, set `teacher_ckpt` to the full path of the parkour teacher you want. The student copies the teacher's proprioceptive encoder, normalization statistics and action head at initialization.
+
+```bash
+teacher_ckpt="$(find "$PWD/logs/z_rl/go2w_heightmap" -type f -name 'model_*.pt' | sort -V | tail -n 1)"
+printf '%s\n' "$teacher_ckpt"
+"${train[@]}" --task "$gru" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+```
+
+You can train an RSSM student directly from the same teacher. It updates memory with a deterministic posterior mean and shares the GRU student's terrain feature width, gate and training losses.
+
+```bash
+"${train[@]}" --task "$rssm" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+```
+
+### 3. Fine-tune the GRU student on a single GPU
+
+```bash
+"${train[@]}" --task "$gru" --resume --vision_ppo \
+  --teacher_checkpoint "$teacher_ckpt" --max_iterations 500
+```
+
+The first fine-tuning run restores the student from `go2w_vision_gru` and initializes the critic from the teacher checkpoint. The optimizer batches environments and replays complete sequences in time order, restoring the initial GRU state and gate for each rollout. Keep `--vision_ppo` when resuming fine-tuning. Outputs go to `logs/z_rl/<experiment>/<run>/`. RSSM runs use a separate `go2w_vision_rssm` directory.
+
+## Method
+
+### Leg and wheel control
+
+At each policy step the first 12 outputs specify hip, thigh and calf position offsets in front-right, front-left, rear-right, rear-left order (FR, FL, RR, RL). The last four drive the wheels in that same order. The position and velocity controllers have separate action delays.
+
+$$
+q^* = q_0 + s\odot a_{\mathrm{leg}},\qquad
+\omega^* = \operatorname{clip}(a_{\mathrm{wheel}}/r,-\omega_{\max},\omega_{\max}).
+$$
+
+The scale $s$ is 0.125 at the hips and 0.25 at the other leg joints. The reference wheel radius is $r$, and the external description supplies $\omega_{\max}$. A unit wheel action corresponds to 1 m/s at the rim. Mirroring swaps left and right and reverses only hip abduction. Proprioception uses wheel speeds because wheel angles accumulate over time.
+
+The [rolling cost](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/rewards.py) approximates contact velocity from wheel motion as $v_c=v+\omega\times(0,0,-r)$. On level ground it penalizes horizontal slip, lost support and uneven front-to-rear loading. Its weight decreases with terrain relief under and ahead of the wheels, allowing the robot to lift a wheel over an obstacle. On straight obstacle lanes, progression depends on forward travel and lateral drift.
+
+### Heightmap teacher
+
+Physics runs at 200 Hz and the policy at 50 Hz. Each 53-element proprioceptive sample contains angular velocity, projected gravity, velocity commands, leg positions, all joint velocities and the previous action. Let $p_t$ denote ten normalized samples, $x_t$ the latest sample and $H_t$ the $9\times18$ heightmap.
+
+$$
+u_t=E_p(p_t),\quad z_t=m_t\tanh E_h(H_t),\quad
+\bar a^T_t=f_T([u_t,x_t,z_t]).
+$$
+
+On eligible terrain, the teacher drops its terrain features for an entire episode with probability 0.4. Applying the mask after encoding makes the terrain vector exactly zero when $m_t=0$. The action head receives $32+53+32=117$ features. The critic always sees the full heightmap and 88 privileged observations.
+
+[Teacher PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) uses generalized advantage estimation with $\gamma=0.99$ and $\lambda=0.95$. The policy maximizes the clipped surrogate
+
+$$
+J_{\mathrm{clip}}=
+\mathbb{E}_t\left[\min\left(
+\rho_t\hat A_t,\ \operatorname{clip}(\rho_t,0.8,1.2)\hat A_t
+\right)\right],\qquad
+\rho_t=\frac{\pi_\theta(a_t\mid o_t)}{\pi_{\mathrm{old}}(a_t\mid o_t)}.
+$$
+
+The first three proprioceptive features estimate base linear velocity. The next four estimate wheel loads. A coordination loss encourages mirrored leg motion during straight travel over laterally similar terrain, leaving the wheels free to steer. The entropy term uses $H_{\mathrm{leg}}+0.5H_{\mathrm{wheel}}$.
+
+### Depth student and fallback
+
+The [virtual camera](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/camera.py) produces $48\times27$ depth frames at 20 Hz. After cropping, blur, normalization and noise, the student receives two frames spaced two camera periods apart with zero or one extra frame of delay. The input shape is `[N, 2, 23, 44]`.
+
+During training, `depth_corrupt` is aligned with the newest selected frame. **One means valid and zero means corrupted.** The teacher and the loss use this label. The student infers reliability from depth and proprioception alone.
+
+A CNN and a GRU or RSSM predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. It starts closed and retains its state between two thresholds.
+
+$$
+g_t=\begin{cases}
+1 & q_t\ge 0.8,\\
+0 & q_t<0.5,\\
+g_{t-1} & \text{otherwise},
+\end{cases}
+\qquad a_t^S=f_S([u_t,x_t,g_t\mu_t]).
+$$
+
+For example, scores of 0.85, 0.62, 0.43 and 0.65 yield open, open, closed and closed. Closing the gate zeros the terrain contribution to the action head while the recurrent memory keeps updating.
+
+### Distillation objective
+
+The teacher uses the depth validity label as $m_t$. An invalid frame therefore gets a zero terrain target and the action of the teacher with its terrain branch disabled. We average the leg and wheel errors separately before combining them so that the twelve leg outputs and four wheel outputs have equal weight.
+
+$$
+\begin{aligned}
+L_{\mathrm{act}} &= \tfrac12\big(\operatorname{MSE}_{\mathrm{leg}}+\operatorname{MSE}_{\mathrm{wheel}}\big),\\
+L_{\mathrm{var}} &= \tfrac12\left\langle
+(z_t-\operatorname{sg}(\mu_t))^2 e^{-\ell_t}+\ell_t
+\right\rangle,\\
+L_{\mathrm{distill}} &= 2\operatorname{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\operatorname{BCE}(q_t,m_t)
++2\,\mathbf{1}_{k\ge500}L_{\mathrm{act}}.
+\end{aligned}
+$$
+
+Here $\operatorname{sg}$ stops gradients, angle brackets denote the mean over samples and features, and $k$ counts completed distillation updates.
+
+The teacher controls the robot for the first 500 updates while the student learns terrain features, variance and gating. Then the student acts, its action head unfreezes and the teacher labels states visited by the student. The proprioceptive encoder and its normalization statistics remain frozen during distillation.
+
+### Recurrent PPO after distillation
+
+[Vision PPO](source/z_rl_proof/proof_rl/algorithms/vision_ppo.py) adds exploration noise to the GRU action mean and optimizes the student on its own trajectories. The critic fits returns separately. The action loss anchors the policy to its teacher while the other terms preserve terrain, velocity and support estimates.
+
+$$
+\begin{aligned}
+L_{\mathrm{vision}} &= -J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}\\
+&\quad+0.1 L_{\mathrm{vel}}+0.1 L_{\mathrm{load}}+0.05 L_{\mathrm{pair}} .
+\end{aligned}
+$$
+
+Here $L_{\mathrm{recon}}$ collects the first three terms of the distillation loss and $L_{\mathrm{pair}}$ measures left-right leg coordination. The proprioceptive encoder can adapt during this stage. Its normalization statistics remain fixed.
+
+## Code guide and troubleshooting
+
+| Location | What to change |
 | --- | --- |
-| Waves | 5% |
-| Uphill slopes | 10% |
-| Downhill slopes | 10% |
-| Rough slopes | 5% |
-| Ascending stairs | 25% |
-| Descending stairs | 10% |
-| Obstacles | 20% |
-| Flat | 15% |
-| Stepping stones, gaps | 0% |
+| [Training options](scripts/z_rl/project_args.py) · [Task registration](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/__init__.py) | Training stages, task IDs and runner selection |
+| [Go2W interface](source/proof_parkour/proof_parkour/assets/go2w.py) · [Actions](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/actions.py) · [Observations](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/observations.py) | Joints, axes, scaling and history layout |
+| [Scene](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/scene.py) · [Terrain](source/proof_parkour/proof_parkour/utils/terrains/terrains_cfg.py) · [Events](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/events.py) | Terrain generation, contact sensing, dynamics randomization and camera faults |
+| [Training settings](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) · [Models](source/z_rl_proof/proof_rl/models/) · [Algorithms](source/z_rl_proof/proof_rl/algorithms/) | Teacher, recurrent models, distillation weights and vision PPO |
 
-There are 10 terrain levels, with initial levels capped at 5. Levels change according to locomotion progress. Further evaluation should cover student performance under fixed test conditions, action delay, wheel slip, and the effect of abrupt command-curriculum transitions.
+- **No tasks listed.** Check the active interpreter and both editable installations. Task discovery runs before the robot model is loaded.
+- **Model loading fails.** Check `GO2W_URDF`, the adjacent meshes and the Unitree revision. The standard Go2 lacks the four driven wheel joints.
+- **GPU memory runs out.** Reduce `--num_envs` first, then decrease `image_batch_size` in `agents.py`. Depth rollouts use host memory by default.
+- **Checkpoint shapes differ.** Check the task, action order, input resolution and memory type. GRU and RSSM use different recurrent states.
 
-Sources: [environment](source/robot_lab/robot_lab/tasks/legbot/env_cfg.py), [algorithm configuration](source/robot_lab/robot_lab/tasks/legbot/rsl_rl_cfg.py), [algorithm implementation](source/rsl_rl/rsl_rl/algorithms/moe_cts.py), [general rewards](source/robot_lab/robot_lab/tasks/go2/mdp/rewards.py), [wheel-legged stance rewards](source/robot_lab/robot_lab/tasks/legbot/env/rewards.py), [observation alignment](source/robot_lab/robot_lab/tasks/legbot/env/observations.py), [actuators](source/robot_lab/robot_lab/assets/legbot.py), [terrain](source/robot_lab/robot_lab/tasks/go2/mdp/terrains.py).
+## Acknowledgments and license
 
-## Project layout
+We thank Siyuan Wang, Dongjie Zhu, Jinxuan Lu, Wenjun Xu and Jiankun Wang for the [PROOF paper](https://arxiv.org/abs/2611.18305) and [reference implementation](https://github.com/syw-robotics/proof-loco). DPRL adopts their masked heightmap teacher, depth distillation and fallback mechanism.
 
-```text
-scripts/
-  rsl_rl/                 train.py, play.py, cli_args.py, rsl_rl_utils.py
-  tools/                  URDF/MJCF conversion and cleanup helpers
-source/
-  rsl_rl/                 modified RSL-RL with MoE-CTS
-  robot_lab/              robot_lab extension: Legbot and Go2 tasks/assets
-deploy/
-  deploy_mujoco/          MuJoCo Sim2Sim deployment (Legbot and Go2)
-resources/
-  go2/                    Go2 model and scenes (public Unitree assets)
-  Legbot_wf/                 Legbot-WF model and scenes (local private assets, excluded from Git)
-```
+> [PROOF: Perceptive Robustness via Out-of-Distribution Fallback for Legged Locomotion](https://syw-robotics.github.io/proof-loco/)
 
-The MoE-CTS code lives in:
+We also thank the teams behind Isaac Lab, LocoLab, Z-RL, [rsl_rl](https://github.com/leggedrobotics/rsl_rl), assetx and Unitree. The camera observation pipeline and virtual obstacles draw on [InstinctLab](https://github.com/project-instinct/InstinctLab).
 
-- `source/rsl_rl/rsl_rl/algorithms/moe_cts.py`
-- `source/rsl_rl/rsl_rl/modules/actor_critic_moe_cts.py`
-- `source/rsl_rl/rsl_rl/networks/moe.py`
-- `source/rsl_rl/rsl_rl/runners/on_policy_runner_cts.py`
-- `source/rsl_rl/rsl_rl/storage/rollout_storage_cts.py`
-
-## Dependencies
-
-- Python 3.11
-- Isaac Lab `2.3.2.post1`
-- PyTorch `2.7.0`, torchvision `0.22.0`
-- RSL-RL `3.3.0` (customized, installed from `source/rsl_rl`)
-- robot_lab `2.3.0` (customized, installed from `source/robot_lab`)
-- tensordict, numpy, onnx, onnxscript, GitPython
-- MuJoCo and pygame (optional, for Sim2Sim)
-
-## Installation
-
-1. Install Isaac Lab:
-
-```bash
-conda create -n wf_cts_moe python=3.11
-conda activate wf_cts_moe
-pip install --upgrade pip
-pip install isaaclab[isaacsim,all]==2.3.2.post1 --extra-index-url https://pypi.nvidia.com
-pip install -U torch==2.7.0 torchvision==0.22.0 --index-url https://download.pytorch.org/whl/cu128
-```
-
-2. Install the customized RSL-RL and robot_lab in editable mode:
-
-```bash
-python -m pip install -e source/robot_lab
-python -m pip install -e source/rsl_rl
-```
-
-3. Install MuJoCo (optional, for Sim2Sim):
-
-```bash
-pip install mujoco pygame
-```
-
-## Usage
-
-### Train
-
-```bash
-python scripts/rsl_rl/train.py \
-  --task=RobotLab-Legbot-v0 \
-  --headless \
-  --num_envs 2048 \
-  --max_iterations 300000 \
-  --run_name v1
-```
-
-Checkpoints are written to `logs/rsl_rl/Legbot_wf_moe_cts/<run>/model_<iter>.pt`.
-
-### Play and export
-
-```bash
-python scripts/rsl_rl/play.py \
-  --task=RobotLab-Legbot-v0 \
-  --num_envs 1 \
-  --checkpoint=/absolute/path/to/model_xxx.pt
-```
-
-`play.py` also exports the student policy to `<run>/exported/policy.pt` and `policy.onnx`. The training interface now matches `Legbot_deploy`; older checkpoints need retraining, and new exports still require simulation and supported-robot validation.
-
-### MuJoCo Sim2Sim
-
-The C1 eight-terrain scene, fixed 22 cm stairs, distinct terrain colors, and gamepad control are documented in [C1 MuJoCo Sim2Sim](deploy/deploy_mujoco/README_C1.md). Model weights, per-run policy bundles, and private C1 URDF/meshes are supplied locally.
-
-```bash
-# Validate the model and config without opening a window
-python deploy/deploy_mujoco/deploy_legbot.py --validate
-
-# Run the exported policy in MuJoCo
-python deploy/deploy_mujoco/deploy_legbot.py \
-  --policy=/absolute/path/to/exported/policy.pt
-
-# Choose a terrain: mixed (default), flat, stairs, rough
-python deploy/deploy_mujoco/deploy_legbot.py \
-  --terrain=mixed \
-  --policy=/absolute/path/to/exported/policy.pt
-```
-
-Add `--headless --duration 5` for a short smoke test without rendering.
-
-### Go2 reference task
-
-```bash
-python scripts/rsl_rl/train.py --task=RobotLab-Go2-v0 --headless
-python scripts/rsl_rl/play.py --task=RobotLab-Go2-v0
-```
-
-## Configuration
-
-Task settings live in two places:
-
-- Environment: `source/robot_lab/robot_lab/tasks/legbot/env_cfg.py`
-- Algorithm: `source/robot_lab/robot_lab/tasks/legbot/rsl_rl_cfg.py`
-
-The task is registered as `RobotLab-Legbot-v0` in `source/robot_lab/robot_lab/tasks/legbot/__init__.py`.
-
-Runtime overrides are available on the command line: `--num_envs`, `--max_iterations`, `--run_name`, `--experiment_name`, `--checkpoint`, `--seed`, `--logger`.
-
-## Model and weights notice
-
-The Legbot-WF model is proprietary and is **not** included in this repository:
-
-- `resources/Legbot_wf/` (URDF, meshes, scenes) is excluded by `.gitignore`.
-- Trained checkpoints and exported policies (`.pt`, `.onnx`, `.pth`, `.ckpt`) are excluded.
-
-To use the Legbot task, place your own robot model at `resources/Legbot_wf/` and train from scratch. Legbot deployment source is tracked; its virtual environment, build outputs, and policy weights are excluded. The Go2 model under `resources/go2/` is included and uses public Unitree assets.
-
-## License
-
-This project is licensed under the Apache License 2.0. See [LICENSE](LICENSE).
-
-The repository contains code derived from open-source projects; their licenses remain in the corresponding source files and under `source/rsl_rl/licenses`.
-
-## Acknowledgement
-
-This project builds on:
-
-- [Isaac Lab](https://github.com/isaac-sim/IsaacLab)
-- [RSL-RL](https://github.com/leggedrobotics/rsl_rl)
-- [robot_lab](https://github.com/fan-ziqi/robot_lab)
-- [MuJoCo](https://github.com/google-deepmind/mujoco)
-- [go2_rl_gym](https://github.com/wty-yy/go2_rl_gym)
-
-Algorithm reference:
-
-- [CTS: Concurrent Teacher-Student Reinforcement Learning for Legged Locomotion](https://arxiv.org/abs/2405.10830)
-
-`RobotLab-Legbot-v0` and `RobotLab-Legbot-Simplified-v0` both use `resources/Legbot_wf/urdf/Legbot_wf.urdf`, with 2048 environments by default. `RobotLab-Legbot-Original-v0` retains the original mesh model and a separate log directory. The earlier original-model smoke test verified execution only, not policy quality. CUDA 700 has also occurred with 2048 environments; reducing concurrency is not a verified cure.
+The training code retains the upstream copyright notices under the [BSD 3-Clause License](LICENSE). External dependencies and robot assets have their own licenses.

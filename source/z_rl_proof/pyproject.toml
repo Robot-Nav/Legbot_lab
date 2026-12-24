@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "proof_rl"
+version = "0.1.0"
+description = "DPRL teacher, recurrent students and wheeled locomotion losses for Z-RL"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.12,<3.13"
+dependencies = ["z_rl", "torch>=2.9", "tensordict"]
+
+[tool.setuptools]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["proof_rl", "proof_rl.*"]
+namespaces = false
