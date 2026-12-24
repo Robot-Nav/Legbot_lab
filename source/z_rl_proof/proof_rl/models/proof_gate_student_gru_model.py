@@ -35,6 +35,10 @@ class ProofGateGruStudentLatentSpec(VanillaGruStudentLatentSpec):
     log_var_hidden_dims: tuple[int, ...] = (64, 64)
     log_var_activation: str = "elu"
     log_var_clip_range: tuple[float, float] = (-8.0, 5.0)
+    append_gate: bool = False
+
+    def get_latent_dim(self, model: nn.Module) -> int:
+        return super().get_latent_dim(model) + int(self.append_gate)
 
     def build(self, model: nn.Module) -> nn.Module:
         return ProofGateGruLatent(self, model)
@@ -132,7 +136,8 @@ class ProofGateGruLatent(VanillaGruLatent):
         detached = torch.cat([mu.detach(), cnn_latent.detach(), prop_latent.detach()], dim=-1)
         log_var = self.log_var_head(detached).clamp(*self.spec.log_var_clip_range)
         raw_gate, gate = self._compute_gate(prop_latent, log_var, mu, force_open_gate)
-        latent = torch.cat([prop_latent, self.append_obs.select(prop), gate * mu], dim=-1)
+        parts = (prop_latent, self.append_obs.select(prop), gate * mu)
+        latent = torch.cat((*parts, gate) if self.spec.append_gate else parts, dim=-1)
         return latent, {"latent": latent, "mu": mu, "log_var": log_var, "raw_gate": raw_gate, "gate": gate}
 
     def forward(self, obs: TensorDict, *, force_open_gate: bool = False) -> torch.Tensor:

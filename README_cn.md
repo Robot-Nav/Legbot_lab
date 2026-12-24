@@ -1,38 +1,35 @@
-# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion Plus Plus
-
-**Proof++** = [PROOF](#深度学生与感知回退) **+** [腿轮协同控制](#腿轮动作与滚动约束) **+** [视觉策略的循环 PPO 微调](#蒸馏后的循环-ppo)
+# Proof-WF & Proof-MoE · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion
 
 [English](README.md) · **简体中文** · [视频演示（哔哩哔哩）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [PROOF 原项目](https://github.com/syw-robotics/proof-loco)
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-3.0-527A15?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
+[![Latent MoE](https://img.shields.io/badge/Latent_MoE-4_experts-0F766E)](source/z_rl_proof/proof_rl/models/latent_moe.py)
 [![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-Proof++ 是基于 [PROOF](https://syw-robotics.github.io/proof-loco/) 的四轮足深度感知强化学习框架。示例任务使用宇树 **Go2W**。
+Proof-WF 和 Proof-MoE 用深度感知强化学习训练四轮足机器人的越障策略，公开示例使用宇树 **Go2W**。两套框架沿用 [PROOF](https://syw-robotics.github.io/proof-loco/) 的感知回退机制。教师看仿真高度图，学生用两帧深度图和本体历史控制 12 个腿关节和 4 个轮子。深度失效时，学生靠本体感知继续运动。
 
-教师用仿真高度图学习越障，学生用两帧深度图和本体历史预测 12 个腿关节的位置目标和 4 个轮子的转速。深度图失效时，学生靠本体感知继续控制腿和轮。
+| 框架 | 策略网络 | 价值网络 | 视觉学生 |
+| --- | --- | --- | --- |
+| [Proof-WF](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) | 共享 MLP，直接输出腿轮动作 | 单价值头 | GRU 或 RSSM |
+| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | 共享运动特征叠加 4 个专家的隐状态残差 | 按地形选择 4 个价值头之一 | GRU |
+
+Proof-MoE 针对多地形联合训练中的技能退化。比如从坡地转到沟槽和高台训练后，仍用预训练策略约束机器人在坡地上的动作。
 
 [四轮足机器人运动演示（B 站）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
 
-## 训练路线
-
 ```mermaid
 flowchart LR
-    H[高度图预训练] --> T[跑酷教师]
-    T --> G[CNN + GRU 学生]
-    T --> R[CNN + RSSM 学生]
-    G --> P[可选视觉 PPO]
-    T -.->|价值网络与动作监督| P
+    W[Proof-WF] --> WT[高度图教师]
+    WT --> WG[GRU 蒸馏]
+    WT --> WR[RSSM 蒸馏]
+    WG --> WP[视觉 PPO]
+    M[Proof-MoE] --> MT[多专家高度图教师]
+    MT --> MG[多专家 GRU 蒸馏]
+    MG --> MP[多专家视觉 PPO]
 ```
-
-| 阶段 | 任务与选项 | 学习内容 |
-| --- | --- | --- |
-| 教师预训练 | `ProofPlusPlus-Heightmap-Parkour-PPO-Go2W` 加 `--pretrain_terrain` | 在坡面、台阶和离散障碍上学习速度跟踪、支撑和姿态控制 |
-| 教师跑酷 | 同一任务加 `--resume` | 恢复教师权重，在沟槽、高台和连续台阶上继续训练 |
-| 视觉蒸馏 | `ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W` 或 `ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W` | 从同一个教师分别训练两种时序模型，估计地形特征和深度可靠性 |
-| 视觉微调，可选 | GRU 任务加 `--resume --vision_ppo` | 用环境回报修正学生动作，保留教师监督 |
 
 ## 安装与模型准备
 
@@ -50,7 +47,7 @@ flowchart LR
 ```bash
 mkdir -p ~/proof-work
 cd ~/proof-work
-git clone --branch 'Proof++' --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+git clone --branch Proof-MoE --single-branch https://github.com/Robot-Nav/Legbot_lab.git
 git clone https://github.com/isaac-sim/IsaacLab.git
 git clone https://github.com/syw-robotics/LocoLab.git
 git clone https://github.com/syw-robotics/z_rl.git
@@ -87,60 +84,123 @@ cd Legbot_lab
 python scripts/list_envs.py
 ```
 
-### 3. 检查一次训练更新
+### 3. 检查训练环境
 
-`scripts/list_envs.py` 应列出上表的三个任务。下面的命令用四个 CPU 环境跑一次教师更新，同时检查模型转换、观测、奖励和权重保存。首次运行会编译 Warp 内核。
-
-```bash
-python scripts/z_rl/train.py --task ProofPlusPlus-Heightmap-Parkour-PPO-Go2W \
-  --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
-  --pretrain_terrain --experiment_name go2w_smoke
-```
-
-## 开始训练
-
-以下命令从 `Legbot_lab` 根目录在同一个 Bash 会话中执行。示例使用 1024 个并行环境，可按显存调整 `--num_envs`。迭代次数用于说明各阶段如何衔接。
-
-### 1. 先训练高度图教师
+`scripts/list_envs.py` 应列出 5 个任务。以下命令分别在 CPU 上跑一次教师更新，检查模型加载、采样和保存。首次运行会编译 Warp 内核。
 
 ```bash
-train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
-teacher=ProofPlusPlus-Heightmap-Parkour-PPO-Go2W
-gru=ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W
-rssm=ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W
-
-"${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
-"${train[@]}" --task "$teacher" --resume --max_iterations 8500
+for family in Proof-WF Proof-MoE; do
+  python scripts/z_rl/train.py --task "${family}-Heightmap-Parkour-PPO-Go2W" \
+    --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
+    --pretrain_terrain --experiment_name "${family}_smoke"
+done
 ```
 
-第二条训练命令取消预训练地形，沿用 `go2w_heightmap` 实验目录。`--max_iterations` 表示本次执行的更新次数。默认恢复最近一次运行。需要指定权重时，加上 `--load_run` 和 `--checkpoint`，分别传入运行子目录名和权重文件名。
+## 训练
 
-### 2. 用跑酷教师蒸馏视觉学生
+以下命令在 `Legbot_lab` 根目录执行。先设置训练参数，再选择一套框架。示例使用 700 个并行环境，显存不足时调小 `--num_envs`。`--max_iterations` 表示本次运行的更新次数。
 
-下例选取最近一次教师运行中编号最高的权重。若有多组实验，请将 `teacher_ckpt` 设为所选跑酷教师的完整文件路径。学生初始化时会复制教师的本体编码器、归一化统计量和动作头。
+两套框架共用仿真环境和动作定义，分别写入 `logs/z_rl/proof_wf_go2w_*` 和 `logs/z_rl/proof_moe_go2w_*`。加载权重时会检查框架标记，避免混用。
 
 ```bash
-teacher_ckpt="$(find "$PWD/logs/z_rl/go2w_heightmap" -type f -name 'model_*.pt' | sort -V | tail -n 1)"
-printf '%s\n' "$teacher_ckpt"
-"${train[@]}" --task "$gru" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 700)
+latest_teacher() {
+  find "$PWD/logs/z_rl/$1" -type f -name 'model_*.pt' | sort -V | tail -n 1
+}
 ```
 
-也可以从同一教师直接训练 RSSM 学生。它用确定性的后验均值更新记忆，和 GRU 使用相同的地形特征宽度、门控与损失函数。
+`--pretrain_terrain` 先在坡面、普通楼梯和离散障碍上训练。去掉该选项并加 `--resume` 后，教师继续学习沟槽、高台等地形。默认恢复最近的运行，也可用 `--load_run` 和 `--checkpoint` 指定运行目录名与权重文件名。多组实验并行时，请手动指定对应的跑酷教师权重。
+
+### Proof-WF
 
 ```bash
-"${train[@]}" --task "$rssm" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+wf_teacher=Proof-WF-Heightmap-Parkour-PPO-Go2W
+wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
+
+"${train[@]}" --task "$wf_teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$wf_teacher" --resume --max_iterations 8500
+
+wf_ckpt="$(latest_teacher proof_wf_go2w_heightmap)"
+"${train[@]}" --task "$wf_gru" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-### 3. 用单张 GPU 微调 GRU 学生
+Proof-WF 还可以从同一教师直接蒸馏 RSSM 学生，权重保存在 `proof_wf_go2w_vision_rssm`。
 
 ```bash
-"${train[@]}" --task "$gru" --resume --vision_ppo \
-  --teacher_checkpoint "$teacher_ckpt" --max_iterations 500
+"${train[@]}" --task Proof-WF-Vision-Parkour-RSSM-Distill-Go2W \
+  --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-首次微调从 `go2w_vision_gru` 恢复学生，从教师权重读取价值网络。算法按环境分批，按时间顺序重放完整序列，并从采样起点恢复 GRU 隐状态和门状态。后续恢复微调时继续使用 `--vision_ppo`。每次运行的产物保存在 `logs/z_rl/<实验名>/<运行目录>/`，RSSM 使用单独的 `go2w_vision_rssm` 目录。
+可选的 GRU 视觉 PPO 微调使用单张 GPU。
+
+```bash
+"${train[@]}" --task "$wf_gru" --resume --vision_ppo \
+  --teacher_checkpoint "$wf_ckpt" --max_iterations 500
+```
+
+### Proof-MoE
+
+从预训练切换到跑酷时，教师会冻结一份预训练策略。`--retention_coef` 控制旧地形上的动作保持损失，默认值为 0.1。设为 0 即可做对照实验。
+
+```bash
+moe_teacher=Proof-MoE-Heightmap-Parkour-PPO-Go2W
+moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
+
+"${train[@]}" --task "$moe_teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$moe_teacher" --resume --retention_coef 0.1 --max_iterations 8500
+
+moe_ckpt="$(latest_teacher proof_moe_go2w_heightmap)"
+"${train[@]}" --task "$moe_gru" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
+```
+
+可选的 GRU 视觉 PPO 微调使用单张 GPU。
+
+```bash
+"${train[@]}" --task "$moe_gru" --resume --vision_ppo \
+  --teacher_checkpoint "$moe_ckpt" --max_iterations 500
+```
+
+首次微调从对应的 `*_vision_gru` 目录恢复学生，从教师权重初始化价值网络。后续继续微调时保留 `--vision_ppo`，程序会恢复微调后的价值网络与优化器。
 
 ## 算法与实现
+
+### Proof-MoE 的隐状态融合
+
+[多专家动作头](source/z_rl_proof/proof_rl/models/latent_moe.py) 接在感知门之后。记 $u_t$ 为本体历史编码，$x_t$ 为最新一帧本体观测，$b_t$ 为教师的掩码 $m_t$ 或学生的门状态 $g_t$，$v_t$ 为门控前的地形特征。共享网络和路由器读取同一组 117 维特征。额外的门状态只控制专家残差，能区分地形特征恰好为零和视觉失效两种情况。
+
+```math
+X_t=[u_t,x_t,b_t v_t],\qquad w_t=\mathrm{softmax}(R(X_t))
+```
+
+```math
+h_t=F(X_t)+b_t\sum_{i=1}^{4}w_{t,i}E_i(X_t),\qquad a_t=D(h_t)
+```
+
+共享网络的层宽为 `512 → 256 → 128`。每个专家用一个 64 维隐藏层生成 128 维残差，四个专家全部参与计算。加权融合后，由同一个解码器输出 16 维动作。门关闭时，地形输入和专家残差同时归零，GRU 仍更新记忆。蒸馏初始化会复制教师的共享网络、路由器、专家和解码器。
+
+### 地形价值头与旧技能保持
+
+[地形分组](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_env.py) 将坡地、普通楼梯与离散障碍、直线楼梯与越障、沟槽分为四组。[价值网络](source/z_rl_proof/proof_rl/models/terrain_critic.py) 共享高度图和特权观测编码器，用地形编号选择一个标量价值。编号只用于训练时的价值估计与旧技能保持，策略推理无需地形标签。
+
+[路由均衡损失](source/z_rl_proof/proof_rl/algorithms/latent_moe.py) 只统计门打开的样本。$\bar w_i$ 为这些样本分给第 $i$ 个专家的平均权重。整批门都关闭时，此项取零。
+
+```math
+L_{\mathrm{bal}}=4\sum_{i=1}^{4}(\bar w_i-1/4)^2
+```
+
+从预训练权重恢复跑酷训练时，教师会保留一份冻结的策略和归一化统计量。在坡地、普通楼梯和离散障碍上，新旧策略读取相同的观测和掩码，按腿和轮分别计算动作均方误差。后续恢复训练沿用最初的参考策略。
+
+```math
+L_{\mathrm{keep}}=\mathbb{E}_{s\in B_{\mathrm{old}}}\left[L_{\mathrm{act}}(a_s,a_s^{\mathrm{ref}})\right]
+```
+
+```math
+L_{\mathrm{teacher}}=L_{\mathrm{WF}}+10^{-4}L_{\mathrm{bal}}+\lambda L_{\mathrm{keep}}
+```
+
+$L_{\mathrm{WF}}$ 是下文的教师 PPO 与辅助损失。$\lambda$ 默认取 0.1。没有预训练参考策略或当前批次没有旧地形时，保持项为零。动作蒸馏和视觉 PPO 也加入系数为 $10^{-4}$ 的路由均衡损失。
+
+训练时可同时查看 `route_active` 和 `expert_0_usage` 到 `expert_3_usage`。前者记录教师门打开的比例，后者记录有效样本的路由权重。比较两套框架时，用同一组地形和随机种子，分别检查旧地形、训练中未见过的地形和深度遮挡场景。
 
 ### 腿轮动作与滚动约束
 
@@ -170,7 +230,7 @@ u_t=E_p(p_t),\qquad z_t=m_t\tanh(E_h(H_t))
 \bar{a}_t^T=f_T([u_t,x_t,z_t])
 ```
 
-教师在指定地形上以 0.4 的概率整回合关闭地形特征，即 $m_t=0$。掩码乘在编码之后，可以把整个地形特征置零。动作头接收 $32+53+32=117$ 维输入。价值网络始终读取完整高度图和 88 维特权观测。
+教师在指定地形上以 0.4 的概率整回合关闭地形特征，即 $m_t=0$。掩码乘在编码之后，可以把整个地形特征置零。Proof-WF 动作头接收 $32+53+32=117$ 维输入。价值网络始终读取完整高度图和 88 维特权观测。
 
 [教师 PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) 使用广义优势估计（$\gamma=0.99$，$\lambda=0.95$）。策略项最大化以下裁剪目标。
 
@@ -190,7 +250,7 @@ J_{\mathrm{clip}}=\mathbb{E}_t\left[\min\left(\rho_t\hat{A}_t,\mathrm{clip}(\rho
 
 训练时，`depth_corrupt` 与选中的最新帧对齐，**1 表示有效，0 表示失效**。它为教师和损失函数提供标签，学生只能从深度图与本体历史判断画面是否可信。
 
-CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，取值限制在 $[-8,5]$。门控网络结合本体特征、对数方差和地形估计，得到深度有效概率 $q_t$。门初始关闭，分数达到 0.8 时打开，低于 0.5 时关闭。两者之间保持上一步状态。
+CNN 与 GRU（Proof-WF 也可选 RSSM）预测地形特征 $\mu_t$。方差头预测对数方差 $\ell_t$，取值限制在 $[-8,5]$。门控网络结合本体特征、对数方差和地形估计，得到深度有效概率 $q_t$。门初始关闭，分数达到 0.8 时打开，低于 0.5 时关闭。两者之间保持上一步状态。
 
 ```math
 \tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
@@ -200,7 +260,7 @@ CNN 与 GRU 或 RSSM 预测地形特征 $\mu_t$。方差头预测对数方差 $\
 a_t^S=f_S([u_t,x_t,g_t\mu_t])
 ```
 
-例如，分数依次为 0.85、0.62、0.43、0.65 时，门依次为开、开、关、关。关门只屏蔽进入动作头的地形特征，时序模型仍在更新。
+例如，分数依次为 0.85、0.62、0.43、0.65 时，门依次为开、开、关、关。门关闭时，时序模型仍在更新。
 
 ### 蒸馏目标
 
@@ -220,7 +280,7 @@ $\mathrm{sg}$ 表示停止梯度，尖括号表示对样本和特征取平均。
 L_{\mathrm{recon}}=2\,\mathrm{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\mathrm{BCE}(q_t,m_t)
 ```
 
-记 $k$ 为已完成的蒸馏更新次数。总损失为
+记 $k$ 为已完成的蒸馏更新次数。Proof-WF 的蒸馏损失为
 
 ```math
 L_{\mathrm{distill}}=L_{\mathrm{recon}}+2\,\mathbf{1}[k\ge 500]\,L_{\mathrm{act}}
@@ -258,7 +318,7 @@ L_{\mathrm{vision}}=-J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}+L
 
 ## 致谢与许可
 
-感谢 Siyuan Wang、Dongjie Zhu、Jinxuan Lu、Wenjun Xu 和 Jiankun Wang 开源 [PROOF](https://github.com/syw-robotics/proof-loco)。Proof++ 沿用了[论文](https://arxiv.org/abs/2611.18305)中的高度图掩码、视觉蒸馏与感知回退方法。
+感谢 Siyuan Wang、Dongjie Zhu、Jinxuan Lu、Wenjun Xu 和 Jiankun Wang 开源 [PROOF](https://github.com/syw-robotics/proof-loco)。两套框架沿用了[论文](https://arxiv.org/abs/2611.18305)中的高度图掩码、视觉蒸馏与感知回退方法。
 
 感谢 Isaac Lab、LocoLab、Z-RL、[rsl_rl](https://github.com/leggedrobotics/rsl_rl)、assetx 和宇树科技。相机观测与虚拟障碍的实现还参考了 [InstinctLab](https://github.com/project-instinct/InstinctLab)。
 

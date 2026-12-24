@@ -1,38 +1,35 @@
-# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion Plus Plus
-
-**Proof++** = [PROOF](#depth-student-and-fallback) **+** [Leg–Wheel Coordination](#leg-and-wheel-control) **+** [Recurrent PPO Fine-Tuning for the Vision Policy](#recurrent-ppo-after-distillation)
+# Proof-WF & Proof-MoE · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion
 
 **English** · [简体中文](README_cn.md) · [Video demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [Upstream PROOF](https://github.com/syw-robotics/proof-loco)
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![PyTorch](https://img.shields.io/badge/PyTorch-2.9%2B-EE4C2C?logo=pytorch&logoColor=white)](https://pytorch.org/)
 [![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-3.0-527A15?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
+[![Latent MoE](https://img.shields.io/badge/Latent_MoE-4_experts-0F766E)](source/z_rl_proof/proof_rl/models/latent_moe.py)
 [![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-Proof++ extends [PROOF](https://syw-robotics.github.io/proof-loco/) to depth-based locomotion for wheeled quadrupeds. The reference task uses the **Unitree Go2W**.
+Both frameworks use the **Unitree Go2W** as a reference wheeled quadruped and build on [PROOF](https://syw-robotics.github.io/proof-loco/). A teacher learns from simulated heightmaps. Its student uses two depth frames and proprioceptive history to command 12 leg joints and four wheels. When depth fails, the student falls back to proprioception.
 
-A teacher learns to cross obstacles using simulated heightmaps. Its student uses two depth frames and a history of proprioceptive measurements to command 12 leg joints and four wheel speeds. When depth becomes unreliable, the student falls back to proprioception.
+| Framework | Actor | Critic | Depth student |
+| --- | --- | --- | --- |
+| [Proof-WF](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/agents.py) | One MLP for leg and wheel commands | Single value head | GRU or RSSM |
+| [Proof-MoE](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_agents.py) | Shared motion features with four latent residual experts | Four terrain-specific value heads | GRU |
+
+Proof-MoE targets skill loss during mixed-terrain training. For example, while the teacher learns gaps and ledges, a frozen warm-up policy still supervises its actions on slopes.
 
 [Watch the wheeled quadruped demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
 
-## Training stages
-
 ```mermaid
 flowchart LR
-    H[Heightmap PPO] --> T[Parkour teacher]
-    T --> G[CNN + GRU]
-    T --> R[CNN + RSSM]
-    G --> P[Optional vision PPO]
-    T -.->|Critic and action targets| P
+    W[Proof-WF] --> WT[Heightmap teacher]
+    WT --> WG[GRU distillation]
+    WT --> WR[RSSM distillation]
+    WG --> WP[Vision PPO]
+    M[Proof-MoE] --> MT[MoE heightmap teacher]
+    MT --> MG[MoE GRU distillation]
+    MG --> MP[MoE vision PPO]
 ```
-
-| Stage | Task and options | What the policy learns |
-| --- | --- | --- |
-| Teacher warm-up | `ProofPlusPlus-Heightmap-Parkour-PPO-Go2W` with `--pretrain_terrain` | Track velocity and maintain support on slopes, stairs and scattered obstacles |
-| Parkour teacher | Same task with `--resume` | Continue on gaps, raised platforms and stair flights |
-| Depth distillation | `ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W` or `ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W` | Estimate terrain features and depth reliability. Each student can start from the same teacher |
-| Optional vision fine-tuning | GRU task with `--resume --vision_ppo` | Improve the student's actions using environment rewards while retaining teacher supervision |
 
 ## Installation and robot model
 
@@ -50,7 +47,7 @@ Use Linux, Git, Bash and [uv](https://docs.astral.sh/uv/). The commands below ta
 ```bash
 mkdir -p ~/proof-work
 cd ~/proof-work
-git clone --branch 'Proof++' --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+git clone --branch Proof-MoE --single-branch https://github.com/Robot-Nav/Legbot_lab.git
 git clone https://github.com/isaac-sim/IsaacLab.git
 git clone https://github.com/syw-robotics/LocoLab.git
 git clone https://github.com/syw-robotics/z_rl.git
@@ -87,60 +84,123 @@ cd Legbot_lab
 python scripts/list_envs.py
 ```
 
-### 3. Check one training update
+### 3. Check the training environment
 
-`scripts/list_envs.py` should list all three tasks above. This small CPU run exercises asset conversion, observations, rewards, a teacher update and checkpoint saving. Warp compiles kernels on first use.
+`scripts/list_envs.py` should list five tasks. These CPU checks run one teacher update per framework, including model loading, sampling and saving. Warp compiles kernels on first use.
 
 ```bash
-python scripts/z_rl/train.py --task ProofPlusPlus-Heightmap-Parkour-PPO-Go2W \
-  --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
-  --pretrain_terrain --experiment_name go2w_smoke
+for family in Proof-WF Proof-MoE; do
+  python scripts/z_rl/train.py --task "${family}-Heightmap-Parkour-PPO-Go2W" \
+    --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
+    --pretrain_terrain --experiment_name "${family}_smoke"
+done
 ```
 
 ## Train
 
-Run the following commands from the `Legbot_lab` root in the same Bash session. The examples use 1,024 environments. Adjust `--num_envs` for available memory. The iteration counts illustrate how the stages fit together.
+Run these commands from the `Legbot_lab` root in one Bash session. Set up the trainer, then pick a framework. The examples use 700 environments. Reduce `--num_envs` to fit available memory. `--max_iterations` counts updates in the current run.
 
-### 1. Train a heightmap teacher
-
-```bash
-train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
-teacher=ProofPlusPlus-Heightmap-Parkour-PPO-Go2W
-gru=ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W
-rssm=ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W
-
-"${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
-"${train[@]}" --task "$teacher" --resume --max_iterations 8500
-```
-
-The second training command switches to parkour terrain and resumes from `go2w_heightmap`. Each invocation runs the number of updates given by `--max_iterations`. By default, the runner resumes the latest run. To choose one explicitly, pass the run directory name to `--load_run` and the checkpoint filename to `--checkpoint`.
-
-### 2. Distill a depth student
-
-The example selects the highest numbered checkpoint from the most recent teacher run. If you have several experiments, set `teacher_ckpt` to the full path of the parkour teacher you want. The student copies the teacher's proprioceptive encoder, normalization statistics and action head at initialization.
+The frameworks share the simulator and action layout. Proof-WF writes to `logs/z_rl/proof_wf_go2w_*` and Proof-MoE to `logs/z_rl/proof_moe_go2w_*`. The loader checks the framework tag before restoring any weights.
 
 ```bash
-teacher_ckpt="$(find "$PWD/logs/z_rl/go2w_heightmap" -type f -name 'model_*.pt' | sort -V | tail -n 1)"
-printf '%s\n' "$teacher_ckpt"
-"${train[@]}" --task "$gru" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 700)
+latest_teacher() {
+  find "$PWD/logs/z_rl/$1" -type f -name 'model_*.pt' | sort -V | tail -n 1
+}
 ```
 
-You can train an RSSM student directly from the same teacher. It updates memory with a deterministic posterior mean and shares the GRU student's terrain feature width, gate and training losses.
+Start on slopes, ordinary stairs and discrete obstacles with `--pretrain_terrain`. Replace it with `--resume` for mixed parkour terrain including gaps and ledges. The runner resumes the latest run by default. Use `--load_run` and `--checkpoint` to select a run directory and file. When training several experiments, set the teacher path explicitly.
+
+### Proof-WF
 
 ```bash
-"${train[@]}" --task "$rssm" --teacher_checkpoint "$teacher_ckpt" --max_iterations 10000
+wf_teacher=Proof-WF-Heightmap-Parkour-PPO-Go2W
+wf_gru=Proof-WF-Vision-Parkour-GRU-Distill-Go2W
+
+"${train[@]}" --task "$wf_teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$wf_teacher" --resume --max_iterations 8500
+
+wf_ckpt="$(latest_teacher proof_wf_go2w_heightmap)"
+"${train[@]}" --task "$wf_gru" --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-### 3. Fine-tune the GRU student on a single GPU
+Proof-WF also supports distilling an RSSM student directly from the same teacher. Its checkpoints go to `proof_wf_go2w_vision_rssm`.
 
 ```bash
-"${train[@]}" --task "$gru" --resume --vision_ppo \
-  --teacher_checkpoint "$teacher_ckpt" --max_iterations 500
+"${train[@]}" --task Proof-WF-Vision-Parkour-RSSM-Distill-Go2W \
+  --teacher_checkpoint "$wf_ckpt" --max_iterations 10000
 ```
 
-The first fine-tuning run restores the student from `go2w_vision_gru` and initializes the critic from the teacher checkpoint. The optimizer batches environments and replays complete sequences in time order, restoring the initial GRU state and gate for each rollout. Keep `--vision_ppo` when resuming fine-tuning. Outputs go to `logs/z_rl/<experiment>/<run>/`. RSSM runs use a separate `go2w_vision_rssm` directory.
+Optional GRU fine-tuning runs on a single GPU.
+
+```bash
+"${train[@]}" --task "$wf_gru" --resume --vision_ppo \
+  --teacher_checkpoint "$wf_ckpt" --max_iterations 500
+```
+
+### Proof-MoE
+
+Switching from warm-up to parkour freezes a copy of the warm-up actor. `--retention_coef` weights the action retention loss on familiar terrain. It defaults to 0.1 and can be set to zero for an ablation.
+
+```bash
+moe_teacher=Proof-MoE-Heightmap-Parkour-PPO-Go2W
+moe_gru=Proof-MoE-Vision-Parkour-GRU-Distill-Go2W
+
+"${train[@]}" --task "$moe_teacher" --pretrain_terrain --max_iterations 1500
+"${train[@]}" --task "$moe_teacher" --resume --retention_coef 0.1 --max_iterations 8500
+
+moe_ckpt="$(latest_teacher proof_moe_go2w_heightmap)"
+"${train[@]}" --task "$moe_gru" --teacher_checkpoint "$moe_ckpt" --max_iterations 10000
+```
+
+Optional GRU fine-tuning runs on a single GPU.
+
+```bash
+"${train[@]}" --task "$moe_gru" --resume --vision_ppo \
+  --teacher_checkpoint "$moe_ckpt" --max_iterations 500
+```
+
+The first fine-tuning run restores the student from the matching `*_vision_gru` directory and initializes the critic from its teacher. Keep `--vision_ppo` on subsequent resumes to restore the fine-tuned critic and optimizer.
 
 ## Method
+
+### Latent fusion in Proof-MoE
+
+The [MoE action head](source/z_rl_proof/proof_rl/models/latent_moe.py) follows the perception gate. Let $u_t$ encode proprioceptive history, $x_t$ be the latest proprioceptive frame, $b_t$ denote the teacher mask $m_t$ or the student gate $g_t$, and let $v_t$ denote the terrain feature before masking. The shared network and router read the same 117 features. A separate gate bit switches the residual so a valid zero terrain vector remains distinguishable from a closed gate.
+
+```math
+X_t=[u_t,x_t,b_t v_t],\qquad w_t=\mathrm{softmax}(R(X_t))
+```
+
+```math
+h_t=F(X_t)+b_t\sum_{i=1}^{4}w_{t,i}E_i(X_t),\qquad a_t=D(h_t)
+```
+
+The shared network has widths `512 → 256 → 128`. Each of four experts maps its input through a 64-unit hidden layer to a 128-dimensional residual. A single decoder maps the combined features to 16 commands. With the gate closed, both the terrain input and residual are zero. The GRU keeps updating. Distillation copies the shared network, router, experts and decoder from the teacher.
+
+### Terrain value heads and skill retention
+
+The [terrain groups](source/proof_parkour/proof_parkour/tasks/locomotion/parkour/config/go2w_parkour/moe_env.py) cover slopes, ordinary stairs and discrete obstacles, straight stairs and ledges or hurdles, and gaps. The [critic](source/z_rl_proof/proof_rl/models/terrain_critic.py) encodes the heightmap and privileged observations once. The terrain ID selects one scalar value head and identifies familiar terrain for the retention loss. The actor needs no terrain labels.
+
+The [routing loss](source/z_rl_proof/proof_rl/algorithms/latent_moe.py) uses the mean weight $\bar w_i$ of expert $i$ across samples with an open gate. The loss is zero when all gates are closed.
+
+```math
+L_{\mathrm{bal}}=4\sum_{i=1}^{4}(\bar w_i-1/4)^2
+```
+
+When parkour resumes from warm-up, it keeps a frozen copy of the actor and its normalization statistics. On slopes, ordinary stairs and discrete obstacles, both actors receive the same observations and mask. The retention term averages the leg and wheel errors separately. Subsequent resumes keep the original reference.
+
+```math
+L_{\mathrm{keep}}=\mathbb{E}_{s\in B_{\mathrm{old}}}\left[L_{\mathrm{act}}(a_s,a_s^{\mathrm{ref}})\right]
+```
+
+```math
+L_{\mathrm{teacher}}=L_{\mathrm{WF}}+10^{-4}L_{\mathrm{bal}}+\lambda L_{\mathrm{keep}}
+```
+
+$L_{\mathrm{WF}}$ denotes the baseline teacher PPO and auxiliary losses below. The default $\lambda$ is 0.1. With no warm-up reference or familiar samples the retention term is zero. Action distillation and vision PPO also add the routing loss with weight $10^{-4}$.
+
+During teacher training, read `route_active` alongside `expert_0_usage` through `expert_3_usage`. The first reports the fraction of open gates. The others track routing weights across active samples. Compare both frameworks on familiar terrain, held-out courses and depth outages using the same terrains and seeds.
 
 ### Leg and wheel control
 
@@ -170,7 +230,7 @@ u_t=E_p(p_t),\qquad z_t=m_t\tanh(E_h(H_t))
 \bar{a}_t^T=f_T([u_t,x_t,z_t])
 ```
 
-On eligible terrain, the teacher drops its terrain features for an entire episode with probability 0.4. Applying the mask after encoding makes the terrain vector exactly zero when $m_t=0$. The action head receives $32+53+32=117$ features. The critic always sees the full heightmap and 88 privileged observations.
+On eligible terrain, the teacher drops its terrain features for an entire episode with probability 0.4. Applying the mask after encoding makes the terrain vector exactly zero when $m_t=0$. The Proof-WF action head receives $32+53+32=117$ features. The critic always sees the full heightmap and 88 privileged observations.
 
 [Teacher PPO](source/z_rl_proof/proof_rl/algorithms/wheeled.py) uses generalized advantage estimation with $\gamma=0.99$ and $\lambda=0.95$. The policy maximizes the clipped surrogate
 
@@ -190,7 +250,7 @@ The [virtual camera](source/proof_parkour/proof_parkour/tasks/locomotion/parkour
 
 During training, `depth_corrupt` is aligned with the newest selected frame. **One means valid and zero means corrupted.** The teacher and the loss use this label. The student infers reliability from depth and proprioception alone.
 
-A CNN and a GRU or RSSM predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$ clipped to $[-8,5]$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. The gate starts closed, opens at 0.8 or above and closes below 0.5. Between these thresholds it retains its previous state.
+A CNN and a GRU (or RSSM in Proof-WF) predict the terrain feature $\mu_t$. A variance head predicts log variance $\ell_t$ clipped to $[-8,5]$. The gate combines the proprioceptive features, log variance and terrain estimate into a validity probability $q_t$. The gate starts closed, opens at 0.8 or above and closes below 0.5. Between these thresholds it retains its previous state.
 
 ```math
 \tau_t=0.8-0.3g_{t-1},\qquad g_t=\mathbf{1}[q_t\ge\tau_t]
@@ -220,7 +280,7 @@ Here $\mathrm{sg}$ stops gradients and angle brackets denote the mean over sampl
 L_{\mathrm{recon}}=2\,\mathrm{MSE}(\mu_t,z_t)+L_{\mathrm{var}}+\mathrm{BCE}(q_t,m_t)
 ```
 
-After $k$ completed updates, the total distillation loss is
+After $k$ completed updates, the Proof-WF distillation loss is
 
 ```math
 L_{\mathrm{distill}}=L_{\mathrm{recon}}+2\,\mathbf{1}[k\ge 500]\,L_{\mathrm{act}}
@@ -258,7 +318,7 @@ The auxiliary loss $L_{\mathrm{aux}}$ combines velocity estimation, wheel load e
 
 ## Acknowledgments and license
 
-We thank Siyuan Wang, Dongjie Zhu, Jinxuan Lu, Wenjun Xu and Jiankun Wang for open-sourcing [PROOF](https://github.com/syw-robotics/proof-loco). Proof++ builds on the masked heightmap teacher, depth distillation and perceptual fallback described in their [paper](https://arxiv.org/abs/2611.18305).
+We thank Siyuan Wang, Dongjie Zhu, Jinxuan Lu, Wenjun Xu and Jiankun Wang for open-sourcing [PROOF](https://github.com/syw-robotics/proof-loco). Both frameworks build on the masked heightmap teacher, depth distillation and perceptual fallback described in their [paper](https://arxiv.org/abs/2611.18305).
 
 We also thank the teams behind Isaac Lab, LocoLab, Z-RL, [rsl_rl](https://github.com/leggedrobotics/rsl_rl), assetx and Unitree. The camera observation pipeline and virtual obstacles draw on [InstinctLab](https://github.com/project-instinct/InstinctLab).
 

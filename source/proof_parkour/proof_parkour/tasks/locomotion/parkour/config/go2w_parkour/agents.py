@@ -32,7 +32,7 @@ class Go2WTeacherRunnerCfg(ZRlOnPolicyRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 5000
     save_interval = 500
-    experiment_name = "go2w_heightmap"
+    experiment_name = "proof_wf_go2w_heightmap"
     obs_groups: dict[str, list[str]] = {
         "actor": ["prop", "heightmap", "exterio_mask"],
         "critic": ["priv", "heightmap"],
@@ -119,7 +119,7 @@ class Go2WGruRunnerCfg(ZRlDistillationRunnerCfg):
     num_steps_per_env = 24
     max_iterations = 10000
     save_interval = 500
-    experiment_name = "go2w_vision_gru"
+    experiment_name = "proof_wf_go2w_vision_gru"
     obs_groups: dict[str, list[str]] = {
         "student": ["prop", "depth_image"],
         "teacher": ["prop", "heightmap", "depth_corrupt"],
@@ -154,7 +154,7 @@ class Go2WGruRunnerCfg(ZRlDistillationRunnerCfg):
 class Go2WRssmRunnerCfg(Go2WGruRunnerCfg):
     """Replace the GRU with deterministic RSSM memory at the same terrain width."""
 
-    experiment_name = "go2w_vision_rssm"
+    experiment_name = "proof_wf_go2w_vision_rssm"
     student = _student(
         ProofGateRssmStudentLatentSpecCfg,
         "proof_rl.models.proof_gate_student_rssm_model:ProofGateRssmStudentVisionModel",

@@ -46,7 +46,25 @@ def privileged_term(model, name, group="priv"):
     return resolve_target_obs_term_selector(group, [name], model.obs_group_time_slice_map, model.obs_format)
 
 
-class WheeledPPO(EncoderEstimationPPO):
+class FrameworkCheckpoint:
+    """Check the architecture before loading any network or optimizer state."""
+
+    framework = "Proof-WF"
+
+    def save(self):
+        state = super().save()
+        state["proof_framework"] = self.framework
+        return state
+
+    def load(self, loaded_dict, load_cfg, strict):
+        # Original single-head Go2W checkpoints predate the architecture tag.
+        source = loaded_dict.get("proof_framework", "Proof-WF")
+        if source != self.framework:
+            raise ValueError(f"Cannot load a {source} checkpoint into {self.framework}.")
+        return super().load(loaded_dict, load_cfg, strict)
+
+
+class WheeledPPO(FrameworkCheckpoint, EncoderEstimationPPO):
     """Supervise the first seven proprioceptive features with base velocity and wheel loads."""
 
     def __init__(self, *args, support_loss_coef, wheel_entropy_scale, paired_leg_loss_coef, **kwargs):
@@ -105,7 +123,7 @@ class HostObservationStorage(RolloutStorage):
             yield batch
 
 
-class WheeledDistillation(ProofGateDistillation):
+class WheeledDistillation(FrameworkCheckpoint, ProofGateDistillation):
     """Give both actuator groups equal weight regardless of the number of joints."""
 
     @staticmethod

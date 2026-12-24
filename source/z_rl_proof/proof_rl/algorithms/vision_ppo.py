@@ -47,6 +47,7 @@ class VisionPPO(WheeledDistillation):
             raise ValueError("The action standard deviations must be positive.")
         algo = WheeledDistillation.construct_algorithm(obs, env, cfg, device)
         algo.options = options
+        algo.critic_groups = tuple(cfg["obs_groups"]["critic"])
         algo.critic = build_model(options["critic_cfg"], obs, cfg["obs_groups"], "critic", 1, env, device)
         algo.critic_optimizer = torch.optim.Adam(algo.critic.parameters(), lr=options["critic_learning_rate"])
         algo.velocity = privileged_term(algo.critic, "base_lin_vel")
@@ -122,6 +123,10 @@ class VisionPPO(WheeledDistillation):
             self.options["lam"],
         )
 
+    def _policy_regularizer(self, latent):
+        """Extra actor loss over the replayed sequence, independent of reconstruction."""
+        return 0.0
+
     def _sequence(self, ids, critic_obs):
         """Restore the GRU and gate at the start of the rollout, then replay each reset."""
         st = self.storage
@@ -131,7 +136,7 @@ class VisionPPO(WheeledDistillation):
             self.student.latent_adapter._gate_open = self.start_gate[ids].clone()
 
         inputs = st.observations.select("prop", "depth_corrupt")[:, ids].to(self.device, non_blocking=True)
-        means, reconstruction, estimates = [], [], []
+        means, reconstruction, latents = [], [], []
         for t in range(st.num_transitions_per_env):
             obs = TensorDict(
                 {
@@ -144,7 +149,7 @@ class VisionPPO(WheeledDistillation):
             mean, ctx = self.student.forward_with_context(obs, stochastic_output=False)
             loss, _ = self.compute_latent_recon_loss(obs, ctx, st.teacher_latent_targets[t, ids])
             means.append(mean)
-            estimates.append(ctx["latent"][:, :7])
+            latents.append(ctx["latent"])
             reconstruction.append(loss)
             self.student.reset(st.dones[t, ids].view(-1))
 
@@ -159,7 +164,8 @@ class VisionPPO(WheeledDistillation):
             cfg["clip_param"],
         )
         imitation = self.compute_behavior_loss(mean, st.teacher_actions[:, ids])
-        pred = torch.cat(estimates)
+        latent = torch.cat(latents)
+        pred = latent[:, :7]
         priv = critic_obs["priv"]
         velocity = (pred[:, :3] - self.velocity.select(priv)).square().mean()
         support = (pred[:, 3:7] - self.support.select(priv)).square().mean()
@@ -171,6 +177,7 @@ class VisionPPO(WheeledDistillation):
             + cfg["estimation_loss_coef"] * velocity
             + cfg["support_loss_coef"] * support
             + cfg["paired_leg_loss_coef"] * bilateral
+            + self._policy_regularizer(latent)
         )
         return loss, torch.stack((surrogate, kl, clip, imitation)).detach()
 
@@ -187,7 +194,7 @@ class VisionPPO(WheeledDistillation):
         for _ in range(self.num_learning_epochs):
             for idx in torch.randperm(len(spans), device="cpu").tolist():
                 ids = spans[idx]
-                inputs = st.observations.select("priv", "heightmap")[:, ids].reshape(-1).to(self.device)
+                inputs = st.observations.select(*self.critic_groups)[:, ids].reshape(-1).to(self.device)
                 self.optimizer.zero_grad(set_to_none=True)
                 loss, metrics = self._sequence(ids, inputs)
                 kl = float(metrics[1])

@@ -16,6 +16,10 @@ class ProofMaskedTeacherLatentSpec(GroupMLPLatentSpec):
     prop_obs_group: str = "prop"
     heightmap_obs_group: str = "heightmap"
     mask_obs_group: str = "exterio_mask"
+    append_gate: bool = False
+
+    def get_latent_dim(self, model: nn.Module) -> int:
+        return super().get_latent_dim(model) + int(self.append_gate)
 
     def validate(self, model: nn.Module) -> None:
         encoded = {self.prop_obs_group, self.heightmap_obs_group}
@@ -44,6 +48,7 @@ class ProofMaskedTeacherLatentSpec(GroupMLPLatentSpec):
             mask_group=self.mask_obs_group,
             obs_groups=list(actor_groups),
             obs_group_dims=tuple(int(model.obs_group_shapes[g][-1]) for g in actor_groups),
+            append_gate=self.append_gate,
         )
 
 
@@ -64,6 +69,7 @@ class ProofMaskedTeacherLatent(nn.Module):
         mask_group: str,
         obs_groups: list[str],
         obs_group_dims: tuple[int, ...],
+        append_gate: bool = False,
     ) -> None:
         super().__init__()
         self.adapter = adapter
@@ -72,6 +78,7 @@ class ProofMaskedTeacherLatent(nn.Module):
         self.mask_group = mask_group
         self.obs_groups = obs_groups
         self.obs_group_dims = obs_group_dims
+        self.append_gate = append_gate
 
         p = adapter.group_latent_slices[prop_group]
         h = adapter.group_latent_slices[heightmap_group]
@@ -86,10 +93,9 @@ class ProofMaskedTeacherLatent(nn.Module):
         heightmap = self.adapter.obs_normalizers[self.heightmap_group](obs[self.heightmap_group])
         prop_latent = self.adapter.encoders[self.prop_group](prop)
         heightmap_latent = self.adapter.encoders[self.heightmap_group](heightmap).tanh()
-        return torch.cat(
-            (prop_latent, self.adapter.append_obs.select(prop), heightmap_latent * obs[self.mask_group]),
-            dim=-1,
-        )
+        gate = obs[self.mask_group]
+        parts = (prop_latent, self.adapter.append_obs.select(prop), heightmap_latent * gate)
+        return torch.cat((*parts, gate) if self.append_gate else parts, dim=-1)
 
     def update_normalization(self, obs: TensorDict) -> None:
         self.adapter.update_normalization(obs)
