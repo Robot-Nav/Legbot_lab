@@ -1,4 +1,4 @@
-# DPRL · 深度感知强化学习
+# Proof++
 
 [English](README.md) · **简体中文** · [视频演示（哔哩哔哩）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [PROOF 原项目](https://github.com/syw-robotics/proof-loco)
 
@@ -8,17 +8,11 @@
 [![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-DPRL（Depth Perception Reinforcement Learning）用前视深度图和本体感知训练四轮足机器人的运动策略。平地上，策略需要让轮速跟上机身速度，减少滑移。驶向台阶或沟槽时，策略还要提前改变腿部姿态，为前后轮依次通过障碍留出空间。
+Proof++ 是基于 [PROOF](https://syw-robotics.github.io/proof-loco/) 的四轮足深度感知强化学习框架。示例任务使用宇树 **Go2W**。
 
-本分支以 **Unitree Go2W** 为参考平台，在 [PROOF](https://syw-robotics.github.io/proof-loco/) 的感知回退方法上加入腿轮分组控制、轮载荷估计和循环策略微调。教师能看到仿真高度图，学生只读延迟深度帧和本体历史。画面失效时，学生可以关闭视觉分支，继续依靠本体信息控制腿和轮。
+教师用仿真高度图学习越障，学生用两帧深度图和本体历史预测 12 个腿关节的位置目标和 4 个轮子的转速。深度图失效时，学生靠本体感知继续控制腿和轮。
 
-仓库只提供仿真训练代码。Go2W 描述从宇树官方仓库单独获取，训练权重从头生成。
-
-## 视频演示
-
-[在哔哩哔哩观看四轮足机器人深度感知运动演示](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
-
-演示平台的机械结构、相机和控制配置可能与公开的 Go2W 参考任务不同。
+[四轮足机器人运动演示（B 站）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
 
 ## 训练路线
 
@@ -33,9 +27,9 @@ flowchart LR
 
 | 阶段 | 任务与选项 | 学习内容 |
 | --- | --- | --- |
-| 教师预训练 | `DPRL-Heightmap-Parkour-PPO-Go2W` 加 `--pretrain_terrain` | 在坡面、台阶和离散障碍上学习速度跟踪、支撑和姿态控制 |
+| 教师预训练 | `ProofPlusPlus-Heightmap-Parkour-PPO-Go2W` 加 `--pretrain_terrain` | 在坡面、台阶和离散障碍上学习速度跟踪、支撑和姿态控制 |
 | 教师跑酷 | 同一任务加 `--resume` | 恢复教师权重，在沟槽、高台和连续台阶上继续训练 |
-| 视觉蒸馏 | `DPRL-Vision-Parkour-GRU-Distill-Go2W` 或 `DPRL-Vision-Parkour-RSSM-Distill-Go2W` | 从同一个教师分别训练两种时序模型，估计地形特征和深度可靠性 |
+| 视觉蒸馏 | `ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W` 或 `ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W` | 从同一个教师分别训练两种时序模型，估计地形特征和深度可靠性 |
 | 视觉微调，可选 | GRU 任务加 `--resume --vision_ppo` | 用环境回报修正学生动作，保留教师监督 |
 
 ## 安装与模型准备
@@ -52,9 +46,9 @@ flowchart LR
 ### 1. 安装仿真栈和两个训练包
 
 ```bash
-mkdir -p ~/dprl-work
-cd ~/dprl-work
-git clone --branch DPRL --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+mkdir -p ~/proof-work
+cd ~/proof-work
+git clone --branch 'Proof++' --single-branch https://github.com/Robot-Nav/Legbot_lab.git
 git clone https://github.com/isaac-sim/IsaacLab.git
 git clone https://github.com/syw-robotics/LocoLab.git
 git clone https://github.com/syw-robotics/z_rl.git
@@ -74,7 +68,7 @@ uv pip install 'mujoco-warp~=3.17.0' 'assetx @ git+https://github.com/syw-roboti
 ### 2. 取得公开 Go2W 模型
 
 ```bash
-cd ~/dprl-work
+cd ~/proof-work
 git clone --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_ros.git
 git -C unitree_ros sparse-checkout set robots/go2w_description
 git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
@@ -83,7 +77,7 @@ git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
 每次新开终端，执行下面这组命令。保留 `go2w_description/dae/` 与 `urdf/` 的相对位置。首次构建场景时，assetx 会调用 uv 获取转换工具，并在外部模型目录生成 USD 缓存。该目录需要可写。
 
 ```bash
-cd ~/dprl-work
+cd ~/proof-work
 source .venv/bin/activate
 export GO2W_URDF="$PWD/unitree_ros/robots/go2w_description/urdf/go2w_description.urdf"
 test -f "$GO2W_URDF" && test -d "$(dirname "$GO2W_URDF")/../dae"
@@ -96,7 +90,7 @@ python scripts/list_envs.py
 `scripts/list_envs.py` 应列出上表的三个任务。下面的命令用四个 CPU 环境跑一次教师更新，同时检查模型转换、观测、奖励和权重保存。首次运行会编译 Warp 内核。
 
 ```bash
-python scripts/z_rl/train.py --task DPRL-Heightmap-Parkour-PPO-Go2W \
+python scripts/z_rl/train.py --task ProofPlusPlus-Heightmap-Parkour-PPO-Go2W \
   --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
   --pretrain_terrain --experiment_name go2w_smoke
 ```
@@ -109,9 +103,9 @@ python scripts/z_rl/train.py --task DPRL-Heightmap-Parkour-PPO-Go2W \
 
 ```bash
 train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
-teacher=DPRL-Heightmap-Parkour-PPO-Go2W
-gru=DPRL-Vision-Parkour-GRU-Distill-Go2W
-rssm=DPRL-Vision-Parkour-RSSM-Distill-Go2W
+teacher=ProofPlusPlus-Heightmap-Parkour-PPO-Go2W
+gru=ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W
+rssm=ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W
 
 "${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$teacher" --resume --max_iterations 8500
@@ -262,9 +256,7 @@ L_{\mathrm{vision}}=-J_{\mathrm{clip}}+L_{\mathrm{act}}+0.05L_{\mathrm{recon}}+L
 
 ## 致谢与许可
 
-感谢 Siyuan Wang、Dongjie Zhu、Jinxuan Lu、Wenjun Xu 和 Jiankun Wang 在 [PROOF 论文](https://arxiv.org/abs/2611.18305)与[开源实现](https://github.com/syw-robotics/proof-loco)中提出的感知回退方法。DPRL 沿用其高度图掩码教师、视觉蒸馏与感知失效回退设计。
-
-> [PROOF: Perceptive Robustness via Out-of-Distribution Fallback for Legged Locomotion](https://syw-robotics.github.io/proof-loco/)
+感谢 Siyuan Wang、Dongjie Zhu、Jinxuan Lu、Wenjun Xu 和 Jiankun Wang 开源 [PROOF](https://github.com/syw-robotics/proof-loco)。Proof++ 沿用了[论文](https://arxiv.org/abs/2611.18305)中的高度图掩码、视觉蒸馏与感知回退方法。
 
 感谢 Isaac Lab、LocoLab、Z-RL、[rsl_rl](https://github.com/leggedrobotics/rsl_rl)、assetx 和宇树科技。相机观测与虚拟障碍的实现还参考了 [InstinctLab](https://github.com/project-instinct/InstinctLab)。
 

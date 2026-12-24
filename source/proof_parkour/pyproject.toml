@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "proof_parkour"
 version = "0.1.0"
-description = "DPRL wheeled quadruped tasks for LocoLab"
+description = "Proof++ wheeled quadruped tasks for LocoLab"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"

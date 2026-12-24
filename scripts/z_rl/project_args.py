@@ -16,7 +16,7 @@ def add_train_arguments(parser):
 def configure_train(args, env_cfg, agent_cfg):
     if args.device is not None:
         agent_cfg.device = args.device
-    teacher = args.task == "DPRL-Heightmap-Parkour-PPO-Go2W"
+    teacher = args.task == "ProofPlusPlus-Heightmap-Parkour-PPO-Go2W"
     if args.pretrain_terrain and not teacher:
         raise ValueError("--pretrain_terrain applies only to the heightmap teacher.")
     if args.teacher_checkpoint:
@@ -27,7 +27,7 @@ def configure_train(args, env_cfg, agent_cfg):
     elif not teacher and (not agent_cfg.resume or args.vision_ppo):
         raise ValueError("Pass --teacher_checkpoint with the path to the heightmap PPO checkpoint.")
     if args.vision_ppo:
-        if args.task != "DPRL-Vision-Parkour-GRU-Distill-Go2W" or not agent_cfg.resume or args.distributed:
+        if args.task != "ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W" or not agent_cfg.resume or args.distributed:
             raise ValueError("--vision_ppo requires a single-device GRU run with --resume.")
         from proof_parkour.tasks.locomotion.parkour.config.go2w_parkour.agents import configure_vision_ppo
 

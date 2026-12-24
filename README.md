@@ -1,4 +1,4 @@
-# DPRL · Depth Perception Reinforcement Learning
+# Proof++
 
 **English** · [简体中文](README_cn.md) · [Video demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [Upstream PROOF](https://github.com/syw-robotics/proof-loco)
 
@@ -8,17 +8,11 @@
 [![Go2W](https://img.shields.io/badge/Unitree-Go2W-21262D)](https://github.com/unitreerobotics/unitree_ros/tree/master/robots/go2w_description)
 [![License: BSD-3-Clause](https://img.shields.io/badge/License-BSD--3--Clause-1565C0.svg)](LICENSE)
 
-DPRL trains a wheeled quadruped to drive and step using forward depth images and proprioception. On flat ground, the policy should match wheel speed to body motion and limit slip. Approaching a ledge, it needs to change leg posture early enough for the front and rear wheels to clear the edge in sequence.
+Proof++ extends [PROOF](https://syw-robotics.github.io/proof-loco/) to depth-based locomotion for wheeled quadrupeds. The reference task uses the **Unitree Go2W**.
 
-This branch uses **Unitree Go2W** as the reference platform. It builds on [PROOF](https://syw-robotics.github.io/proof-loco/) with separate leg and wheel objectives, wheel load estimation and recurrent policy fine-tuning. A teacher sees a simulated heightmap. Its student receives only delayed depth frames and proprioceptive history. When the images become unreliable, the student can close the visual gate and keep controlling the legs and wheels from proprioception.
+A teacher learns to cross obstacles using simulated heightmaps. Its student uses two depth frames and a history of proprioceptive measurements to command 12 leg joints and four wheel speeds. When depth becomes unreliable, the student falls back to proprioception.
 
-The repository contains simulation training code. Fetch the robot description separately from Unitree and train the policies from scratch.
-
-## Video demo
-
-[Watch wheeled quadruped locomotion with depth perception on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
-
-The robot, camera and control settings in the demo may differ from the Go2W example.
+[Watch the wheeled quadruped demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click)
 
 ## Training stages
 
@@ -33,9 +27,9 @@ flowchart LR
 
 | Stage | Task and options | What the policy learns |
 | --- | --- | --- |
-| Teacher warm-up | `DPRL-Heightmap-Parkour-PPO-Go2W` with `--pretrain_terrain` | Track velocity and maintain support on slopes, stairs and scattered obstacles |
+| Teacher warm-up | `ProofPlusPlus-Heightmap-Parkour-PPO-Go2W` with `--pretrain_terrain` | Track velocity and maintain support on slopes, stairs and scattered obstacles |
 | Parkour teacher | Same task with `--resume` | Continue on gaps, raised platforms and stair flights |
-| Depth distillation | `DPRL-Vision-Parkour-GRU-Distill-Go2W` or `DPRL-Vision-Parkour-RSSM-Distill-Go2W` | Estimate terrain features and depth reliability. Each student can start from the same teacher |
+| Depth distillation | `ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W` or `ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W` | Estimate terrain features and depth reliability. Each student can start from the same teacher |
 | Optional vision fine-tuning | GRU task with `--resume --vision_ppo` | Improve the student's actions using environment rewards while retaining teacher supervision |
 
 ## Installation and robot model
@@ -52,9 +46,9 @@ Use Linux, Git, Bash and [uv](https://docs.astral.sh/uv/). The commands below ta
 ### 1. Install the simulator and both training packages
 
 ```bash
-mkdir -p ~/dprl-work
-cd ~/dprl-work
-git clone --branch DPRL --single-branch https://github.com/Robot-Nav/Legbot_lab.git
+mkdir -p ~/proof-work
+cd ~/proof-work
+git clone --branch 'Proof++' --single-branch https://github.com/Robot-Nav/Legbot_lab.git
 git clone https://github.com/isaac-sim/IsaacLab.git
 git clone https://github.com/syw-robotics/LocoLab.git
 git clone https://github.com/syw-robotics/z_rl.git
@@ -74,7 +68,7 @@ The commands select specific upstream source revisions. LocoLab's installer uses
 ### 2. Fetch the public Go2W model
 
 ```bash
-cd ~/dprl-work
+cd ~/proof-work
 git clone --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_ros.git
 git -C unitree_ros sparse-checkout set robots/go2w_description
 git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
@@ -83,7 +77,7 @@ git -C unitree_ros checkout 80b96438bcbc673379b5f35e767c40611f7e0af1
 Run the following block in each new shell. Keep `go2w_description/dae/` beside `urdf/`. On first scene creation, assetx invokes uv to fetch conversion tools and caches USD files alongside the external model. The directory must be writable.
 
 ```bash
-cd ~/dprl-work
+cd ~/proof-work
 source .venv/bin/activate
 export GO2W_URDF="$PWD/unitree_ros/robots/go2w_description/urdf/go2w_description.urdf"
 test -f "$GO2W_URDF" && test -d "$(dirname "$GO2W_URDF")/../dae"
@@ -96,7 +90,7 @@ python scripts/list_envs.py
 `scripts/list_envs.py` should list all three tasks above. This small CPU run exercises asset conversion, observations, rewards, a teacher update and checkpoint saving. Warp compiles kernels on first use.
 
 ```bash
-python scripts/z_rl/train.py --task DPRL-Heightmap-Parkour-PPO-Go2W \
+python scripts/z_rl/train.py --task ProofPlusPlus-Heightmap-Parkour-PPO-Go2W \
   --physics newton_mjwarp --device cpu --num_envs 4 --max_iterations 1 \
   --pretrain_terrain --experiment_name go2w_smoke
 ```
@@ -109,9 +103,9 @@ Run the following commands from the `Legbot_lab` root in the same Bash session. 
 
 ```bash
 train=(python scripts/z_rl/train.py --physics newton_mjwarp --device cuda:0 --num_envs 1024)
-teacher=DPRL-Heightmap-Parkour-PPO-Go2W
-gru=DPRL-Vision-Parkour-GRU-Distill-Go2W
-rssm=DPRL-Vision-Parkour-RSSM-Distill-Go2W
+teacher=ProofPlusPlus-Heightmap-Parkour-PPO-Go2W
+gru=ProofPlusPlus-Vision-Parkour-GRU-Distill-Go2W
+rssm=ProofPlusPlus-Vision-Parkour-RSSM-Distill-Go2W
 
 "${train[@]}" --task "$teacher" --pretrain_terrain --max_iterations 1500
 "${train[@]}" --task "$teacher" --resume --max_iterations 8500
@@ -262,9 +256,7 @@ The auxiliary loss $L_{\mathrm{aux}}$ combines velocity estimation, wheel load e
 
 ## Acknowledgments and license
 
-We thank Siyuan Wang, Dongjie Zhu, Jinxuan Lu, Wenjun Xu and Jiankun Wang for the [PROOF paper](https://arxiv.org/abs/2611.18305) and [reference implementation](https://github.com/syw-robotics/proof-loco). DPRL adopts their masked heightmap teacher, depth distillation and fallback mechanism.
-
-> [PROOF: Perceptive Robustness via Out-of-Distribution Fallback for Legged Locomotion](https://syw-robotics.github.io/proof-loco/)
+We thank Siyuan Wang, Dongjie Zhu, Jinxuan Lu, Wenjun Xu and Jiankun Wang for open-sourcing [PROOF](https://github.com/syw-robotics/proof-loco). Proof++ builds on the masked heightmap teacher, depth distillation and perceptual fallback described in their [paper](https://arxiv.org/abs/2611.18305).
 
 We also thank the teams behind Isaac Lab, LocoLab, Z-RL, [rsl_rl](https://github.com/leggedrobotics/rsl_rl), assetx and Unitree. The camera observation pipeline and virtual obstacles draw on [InstinctLab](https://github.com/project-instinct/InstinctLab).
 
