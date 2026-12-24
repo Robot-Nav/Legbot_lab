@@ -1,5 +1,7 @@
 # Proof++ · 基于分布外回退的四轮足机器人鲁棒感知与运动控制
 
+**Proof++** = [PROOF](#深度学生与感知回退) **+** [腿轮协同控制](#腿轮动作与滚动约束) **+** [视觉策略的循环 PPO 微调](#蒸馏后的循环-ppo)
+
 [English](README.md) · **简体中文** · [视频演示（哔哩哔哩）](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [PROOF 原项目](https://github.com/syw-robotics/proof-loco)
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)

@@ -1,5 +1,7 @@
 # Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion
 
+**Proof++** = [PROOF](#depth-student-and-fallback) **+** [Leg–Wheel Coordination](#leg-and-wheel-control) **+** [Recurrent PPO Fine-Tuning for the Vision Policy](#recurrent-ppo-after-distillation)
+
 **English** · [简体中文](README_cn.md) · [Video demo on Bilibili](https://www.bilibili.com/video/BV1swSszQEjp/?spm_id_from=333.1387.homepage.video_card.click) · [Upstream PROOF](https://github.com/syw-robotics/proof-loco)
 
 [![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](https://www.python.org/)
