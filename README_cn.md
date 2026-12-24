@@ -1,4 +1,4 @@
-# Proof++ · 基于分布外回退的四轮足机器人鲁棒感知与运动控制
+# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion Plus Plus
 
 **Proof++** = [PROOF](#深度学生与感知回退) **+** [腿轮协同控制](#腿轮动作与滚动约束) **+** [视觉策略的循环 PPO 微调](#蒸馏后的循环-ppo)
 

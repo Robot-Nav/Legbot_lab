@@ -1,4 +1,4 @@
-# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion
+# Proof++ · Perceptive Robustness via Out-of-Distribution Fallback for Wheeled Quadruped Locomotion Plus Plus
 
 **Proof++** = [PROOF](#depth-student-and-fallback) **+** [Leg–Wheel Coordination](#leg-and-wheel-control) **+** [Recurrent PPO Fine-Tuning for the Vision Policy](#recurrent-ppo-after-distillation)
 
