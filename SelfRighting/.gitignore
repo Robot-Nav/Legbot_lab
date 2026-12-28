@@ -1,0 +1,11 @@
+# Keep local models, run logs and checkpoints out of the published skill.
+*
+!/.gitignore
+!/*.py
+!/LICENSE
+!/RSL_RL_LICENSE
+!/README.md
+!/README_cn.md
+!/assets/
+!/assets/preview.webp
+!/assets/sim2sim.mp4

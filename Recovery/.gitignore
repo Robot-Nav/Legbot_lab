@@ -1,8 +1,0 @@
-# Keep training output and local assets out of this directory's Git history.
-*
-!*.py
-!.gitignore
-!RSL_RL_LICENSE
-!sim2sim.mp4
-!preview.webp
-!LICENSE

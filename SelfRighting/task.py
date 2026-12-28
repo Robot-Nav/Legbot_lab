@@ -45,7 +45,7 @@ def reset_fallen(env, env_ids):
     robot.write_root_velocity_to_sim(state[:, 7:], env_ids=env_ids)
 
 
-def recovery_score(env):
+def self_righting_score(env):
     """Reward rotating upright first, then loading the wheels and settling at stand height."""
     data = env.scene["robot"].data
     up = -data.projected_gravity_b[:, 2].clamp(-1., 1.)

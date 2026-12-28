@@ -160,7 +160,7 @@ def make_cfg(num_envs, device, seed):
         observations={"policy": Policy(), "critic": Critic()},
         actions=Actions(),
         rewards={
-            "right_and_stand": RewardTermCfg(func=task.recovery_score, weight=1.),
+            "right_and_stand": RewardTermCfg(func=task.self_righting_score, weight=1.),
             "effort": RewardTermCfg(func=task.effort_cost, weight=-.05),
             "rate": RewardTermCfg(func=mdp.action_rate_l2, weight=-.002),
             "joint_limits": RewardTermCfg(func=mdp.joint_pos_limits, weight=-2., params={
@@ -205,7 +205,7 @@ def make_cfg(num_envs, device, seed):
     return cfg
 
 
-class RecoveryEnv(ManagerBasedRLEnv):
+class SelfRightingEnv(ManagerBasedRLEnv):
     def load_managers(self):
         super().load_managers()
         robot = self.scene["robot"]

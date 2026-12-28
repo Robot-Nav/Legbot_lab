@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Launch the self-righting task. Run from the branch root with python -m Recovery.train."""
+"""Launch the self-righting task. Run from the branch root with python -m SelfRighting.train."""
 
 import argparse
 from pathlib import Path
@@ -12,7 +12,7 @@ def parse_args():
     parser.add_argument("--iterations", type=int, default=12000, help="Total number of updates, including resumed ones")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--save-every", type=int, default=300)
-    parser.add_argument("--output", type=Path, default=Path("Recovery/runs"))
+    parser.add_argument("--output", type=Path, default=Path("SelfRighting/runs"))
     parser.add_argument("--resume", type=Path, help="Local training checkpoint")
     args = parser.parse_args()
     if args.num_envs < 4 or args.iterations < 1 or args.save_every < 1:
@@ -38,10 +38,10 @@ def main():
 
 def run_training(args):
     """Import simulation modules only after Kit has started."""
-    from .env import RecoveryEnv, TrainingBatch, make_cfg
+    from .env import SelfRightingEnv, TrainingBatch, make_cfg
     from .runner import train
 
-    env = RecoveryEnv(make_cfg(args.num_envs, args.device, args.seed))
+    env = SelfRightingEnv(make_cfg(args.num_envs, args.device, args.seed))
     try:
         train(TrainingBatch(env), args.iterations, args.output, args.resume, args.save_every)
     finally:
