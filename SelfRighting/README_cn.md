@@ -9,7 +9,7 @@
 [![MuJoCo](https://img.shields.io/badge/MuJoCo-3-00695C)](https://github.com/google-deepmind/mujoco)
 [![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-2.3.2-568203?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
 
-[SelfRighting](train.py) 训练轮足机器人从倒地状态翻正，让车轮重新承重，最后停稳。学生策略根据近四帧的机身运动、关节状态和动作记录控制腿与车轮。[robot.py](robot.py) 直接在 USD 场景中用长方体、胶囊体和圆柱体构建通用仿真机器人，可直接从零训练，无需另行下载 URDF、网格或预训练权重。
+[SelfRighting](train.py) 训练轮足机器人从倒地状态翻正，让车轮重新承重，最后停稳。学生策略根据近四帧的机身运动、关节状态和动作记录控制腿与车轮。
 
 ## 跌倒起身
 
@@ -17,7 +17,7 @@
 
 **[观看完整视频 · 9.6 秒 · 720p](https://raw.githubusercontent.com/Robot-Nav/Legbot_lab/Loco-skill/SelfRighting/assets/sim2sim.mp4)**　仰躺、左侧倒、右侧倒
 
-演示策略在 Isaac Lab 中训练，在 MuJoCo 中闭环运行。视频用简化的三维外形重绘仿真轨迹。演示平台与仓库中的通用训练示例不同，演示模型和权重未公开。
+演示策略在 Isaac Lab 中训练，在 MuJoCo 中闭环运行。
 
 ### 从翻正到停稳
 

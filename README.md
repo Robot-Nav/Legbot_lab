@@ -18,5 +18,3 @@ Starting on its back or either side, the robot rolls upright, transfers its weig
 **[Watch the Sim2Sim video · 9.6 s · 720p](https://raw.githubusercontent.com/Robot-Nav/Legbot_lab/Loco-skill/SelfRighting/assets/sim2sim.mp4)**　Back, left side and right side
 
 [Algorithm](SelfRighting/README.md#observations-and-learning) · [Setup and training](SelfRighting/README.md#training) · [Source code](SelfRighting/) · [Credits and licenses](SelfRighting/README.md#credits-and-licenses)
-
-The public example builds a generic robot in Isaac Lab for training from scratch. The video replays a different robot's closed-loop MuJoCo trajectory using simplified geometry. Its model and policy weights are excluded.

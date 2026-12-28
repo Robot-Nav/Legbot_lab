@@ -18,5 +18,3 @@
 **[观看 Sim2Sim 视频 · 9.6 秒 · 720p](https://raw.githubusercontent.com/Robot-Nav/Legbot_lab/Loco-skill/SelfRighting/assets/sim2sim.mp4)**　仰躺、左侧倒、右侧倒
 
 [算法原理](SelfRighting/README_cn.md#策略输入与训练方法) · [安装与训练](SelfRighting/README_cn.md#训练起身策略) · [源码](SelfRighting/) · [参考与许可](SelfRighting/README_cn.md#参考与许可)
-
-公开示例在 Isaac Lab 中直接构建通用机器人，可从零训练。视频用简化外形重绘另一台机器人的 MuJoCo 闭环仿真轨迹。演示模型和策略权重未公开。

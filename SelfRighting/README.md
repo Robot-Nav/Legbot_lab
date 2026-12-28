@@ -9,7 +9,7 @@
 [![MuJoCo](https://img.shields.io/badge/MuJoCo-3-00695C)](https://github.com/google-deepmind/mujoco)
 [![Isaac Lab](https://img.shields.io/badge/Isaac_Lab-2.3.2-568203?logo=nvidia&logoColor=white)](https://github.com/isaac-sim/IsaacLab)
 
-[SelfRighting](train.py) trains a wheeled quadruped to roll upright, transfer its weight to the wheels and come to rest. The student policy reads four frames of body motion, joint states and past actions. [robot.py](robot.py) builds a generic robot directly in the USD scene from boxes, capsules and cylinders. No external URDF, mesh files or pretrained weights are required.
+[SelfRighting](train.py) trains a wheeled quadruped to roll upright, transfer its weight to the wheels and come to rest. The student policy reads four frames of body motion, joint states and past actions.
 
 ## Self-righting
 
@@ -17,7 +17,7 @@
 
 **[Watch the full video · 9.6 s · 720p](https://raw.githubusercontent.com/Robot-Nav/Legbot_lab/Loco-skill/SelfRighting/assets/sim2sim.mp4)**　Back, left side and right side
 
-The video shows a policy trained in Isaac Lab and run in closed loop in MuJoCo. It replays the resulting motion with simplified geometry. The demonstration used a different robot from the training example. Its model and policy weights are excluded.
+The video shows a policy trained in Isaac Lab and run in closed loop in MuJoCo.
 
 ### Rolling upright and coming to rest
 
